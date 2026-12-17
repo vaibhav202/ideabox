@@ -392,3 +392,9 @@ User feedback: the app felt like too many decisions for someone who just wants Y
 - **Outline alignment:** the tick box lives in a full-height hit strip and is centered vertically against the (now variable-height) outline row; ticked rows dim.
 - **Copy each part:** copy buttons next to Title, Opening hook, Outline, Description and Hashtags copy that section alone (Copy plan still copies everything). Clipboard is now real on Android via the app's `ClipboardManager` (JNI); the snackbar confirmation stays.
 - Verified on device with a long seeded plan: all fields wrap and grow, no clipping, and a pasted copy of the hashtags appeared in the Create topic field.
+
+## 2026-12-18 — M5.8: Native multiline fields (no nested widget chrome), marked-only outline copy
+
+- **AutoField rewritten on the built-in `TextInput`** (`single-line: false`, `wrap: word-wrap`) instead of the styled std-widgets `TextEdit`. The std widget drew its own border/background inside our container ("island in an island") and reserved internal scroll padding, which is why text still clipped. The built-in input has a content-based preferred height, so the single outer box simply grows with the wrapped text.
+- **Outline copy copies only ticked beats** (`1. ...` with their original numbers); when nothing is ticked the snackbar says "No beats marked" instead of copying.
+- Verified on device with a long seeded plan.

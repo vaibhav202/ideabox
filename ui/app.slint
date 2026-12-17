@@ -1,4 +1,4 @@
-import { ScrollView, ListView, TextEdit } from "std-widgets.slint";
+import { ScrollView, ListView } from "std-widgets.slint";
 
 // Embedded Roboto Flex instances (from the variable font): normal width
 // for body/labels, expanded width (wdth=125) for headings/display text.
@@ -455,11 +455,13 @@ component AnglesContent inherits VerticalLayout {
     }
 }
 
-// Multiline text field that grows with its content: an invisible mirror Text
-// reports the wrapped height, so long text is never clipped vertically.
+// Multiline text field that grows with its content. The built-in TextInput
+// (single-line: false) reports a content-based preferred height, so the
+// surrounding box expands instead of clipping.
 component AutoField inherits Rectangle {
     in property <string> placeholder-text: "";
     in-out property <string> value;
+    in property <bool> muted: false;
     callback edited(string);
 
     border-radius: 12px;
@@ -470,22 +472,21 @@ component AutoField inherits Rectangle {
     VerticalLayout {
         padding: 10px;
 
-        mirror := Text {
-            text: root.value + "\n";
+        if root.value == "" && root.placeholder-text != "": Text {
+            text: root.placeholder-text;
             font-size: 14px;
+            color: Theme.on-surface-variant;
             wrap: word-wrap;
-            opacity: 0;
-            height: 0px;
         }
 
-        TextEdit {
-            height: max(mirror.preferred-height, 20px);
-            font-size: 14px;
+        TextInput {
+            single-line: false;
             wrap: word-wrap;
-            placeholder-text: root.placeholder-text;
+            font-size: 14px;
+            color: root.muted ? Theme.on-surface-variant : Theme.on-surface;
             text <=> root.value;
-            edited(t) => {
-                root.edited(t);
+            edited => {
+                root.edited(self.text);
             }
         }
     }
@@ -663,7 +664,7 @@ component PlanContent inherits VerticalLayout {
 
                     AutoField {
                         horizontal-stretch: 1;
-                        opacity: row.done ? 0.55 : 1;
+                        muted: row.done;
                         value: row.title;
                         edited(t) => {
                             root.outline-edited(idx, t);

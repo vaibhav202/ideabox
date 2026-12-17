@@ -904,9 +904,8 @@ fn setup_window() -> AppWindow {
                         p.outline
                             .iter()
                             .enumerate()
-                            .map(|(i, (t, done))| {
-                                format!("{}. {}{}", i + 1, t, if *done { " [done]" } else { "" })
-                            })
+                            .filter(|(_, (_, done))| *done)
+                            .map(|(i, (t, _))| format!("{}. {}", i + 1, t))
                             .collect::<Vec<_>>()
                             .join("\n"),
                         "Outline",
@@ -916,7 +915,12 @@ fn setup_window() -> AppWindow {
                 })
         };
         if let (Some((text, label)), Some(ui)) = (item, weak_part.upgrade()) {
-            if !text.is_empty() {
+            if text.is_empty() {
+                if part == 2 {
+                    ui.set_snackbar_text("No beats marked".into());
+                    ui.set_snackbar_visible(true);
+                }
+            } else {
                 ui.invoke_copy_text(text.into());
                 ui.set_snackbar_text(format!("{label} copied").into());
                 ui.set_snackbar_visible(true);
