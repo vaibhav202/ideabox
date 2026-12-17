@@ -69,8 +69,8 @@ export struct SuggestionRow {
     prompt: string,
 }
 
-// MD3-style contained carousel: the current topic card with a peek of the
-// next one, swipeable, with a dot indicator.
+// MD3-style contained carousel: one topic card that slides in on change,
+// swipeable, with a dot indicator.
 component TopicCarousel inherits VerticalLayout {
     in property <[SuggestionRow]> items;
     in property <int> index: 0;
@@ -87,25 +87,25 @@ component TopicCarousel inherits VerticalLayout {
     property <bool> pressed: false;
     property <bool> swiped: false;
 
+    // The page index eases toward the requested one, giving the card a
+    // short slide/fade transition when the topic changes.
+    property <float> shown: root.index;
+    animate shown { duration: 260ms; easing: ease-out; }
+    property <length> slide: max(-28px, min(28px, (root.index - root.shown) * 28px));
+    property <float> fade: max(0.4, 1 - Math.abs(root.slide) / 56px);
+
     Rectangle {
         height: 104px;
         clip: true;
         background: transparent;
 
-        // Peek of the next item (MD3 multi-browse feel).
-        Rectangle {
-            x: parent.width - 18px;
-            width: 18px;
+        card := Rectangle {
+            x: root.slide;
+            width: parent.width;
             height: parent.height;
             border-radius: 16px;
             background: root.card-fill;
-        }
-
-        Rectangle {
-            width: parent.width - 30px;
-            height: parent.height;
-            border-radius: 16px;
-            background: root.card-fill;
+            opacity: root.fade;
 
             VerticalLayout {
                 padding: 16px;

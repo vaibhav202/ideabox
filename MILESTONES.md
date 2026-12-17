@@ -435,3 +435,7 @@ User feedback: the app felt like too many decisions for someone who just wants Y
 ## 2026-12-18 — M5.15: Swipeable MD3 carousel
 
 - Followed the MD3 carousel anatomy more closely: the item card is clipped with a peek of the next item (multi-browse feel), horizontal swipe advances/rewinds (pointer events with press/move/up/cancel tracking so a scroll gesture that cancels the touch still counts), and the dot indicator stays for jumping. Dropped the arrow buttons since MD3 carousels don't use them.
+
+## 2026-12-18 — M5.16: Carousel transition, no peek
+
+- Dropped the next-item peek sliver (it read as a stray few pixels) and added a real transition: the page index eases over 260 ms so the card slides 28 px from the direction of travel while fading in. Swipe and dots still navigate.
