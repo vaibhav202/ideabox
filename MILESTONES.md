@@ -398,3 +398,9 @@ User feedback: the app felt like too many decisions for someone who just wants Y
 - **AutoField rewritten on the built-in `TextInput`** (`single-line: false`, `wrap: word-wrap`) instead of the styled std-widgets `TextEdit`. The std widget drew its own border/background inside our container ("island in an island") and reserved internal scroll padding, which is why text still clipped. The built-in input has a content-based preferred height, so the single outer box simply grows with the wrapped text.
 - **Outline copy copies only ticked beats** (`1. ...` with their original numbers); when nothing is ticked the snackbar says "No beats marked" instead of copying.
 - Verified on device with a long seeded plan.
+
+## 2026-12-18 — M5.9: Home rotation from your own history, Recent list, tick polish
+
+- **Taste-ranked suggestions:** `build_suggestions` scores saved topics by recency (1/(1+rank)) and repeat count, then fills with starter topics. The home "Try a topic" cards rotate through the ranked list every 5 s (window `Timer`, shared index).
+- **Recent list on Create:** the five most recent saved ideas (topic + title + when) sit below Try a topic; tapping one reuses its topic.
+- **Tick + outline copy:** the check glyph is 16 dp inside the 24 dp box (it was a 24 dp glyph at a 4 dp offset, so it looked off-center); copied outlines renumber marked beats from 1.

@@ -903,9 +903,9 @@ fn setup_window() -> AppWindow {
                     2 => (
                         p.outline
                             .iter()
+                            .filter(|(_, done)| *done)
                             .enumerate()
-                            .filter(|(_, (_, done))| *done)
-                            .map(|(i, (t, _))| format!("{}. {}", i + 1, t))
+                            .map(|(n, (t, _))| format!("{}. {}", n + 1, t))
                             .collect::<Vec<_>>()
                             .join("\n"),
                         "Outline",
@@ -1204,7 +1204,47 @@ fn push_board(ui: &AppWindow, projects: &[Project]) {
         })
         .collect();
     ui.set_board_empty(sorted.is_empty());
+    ui.set_history(ModelRc::new(VecModel::from(
+        rows.iter().take(5).cloned().collect::<Vec<_>>(),
+    )));
+    ui.set_suggestions(ModelRc::new(VecModel::from(build_suggestions(&sorted))));
     ui.set_board(ModelRc::new(VecModel::from(rows)));
+}
+
+/// First-pass taste ranking for the home "Try a topic" rotation: topics you
+/// made recently score highest, repeats add weight, and static starters fill
+/// in until there is enough history.
+fn build_suggestions(projects: &[Project]) -> Vec<SharedString> {
+    let mut scored: Vec<(String, f64)> = Vec::new();
+    for (rank, p) in projects.iter().enumerate() {
+        let topic = p.topic.trim();
+        if topic.is_empty() {
+            continue;
+        }
+        let weight = 1.0 / (1.0 + rank as f64);
+        if let Some(entry) = scored
+            .iter_mut()
+            .find(|(t, _)| t.eq_ignore_ascii_case(topic))
+        {
+            entry.1 += weight;
+        } else {
+            scored.push((topic.to_string(), weight));
+        }
+    }
+    scored.sort_by(|a, b| b.1.total_cmp(&a.1));
+    let mut out: Vec<SharedString> = scored.into_iter().take(6).map(|(t, _)| t.into()).collect();
+    for fallback in ["Yellow by Coldplay", "Interstellar", "cast iron cooking"] {
+        if out.len() >= 4 {
+            break;
+        }
+        if !out
+            .iter()
+            .any(|t| t.as_str().eq_ignore_ascii_case(fallback))
+        {
+            out.push(fallback.into());
+        }
+    }
+    out
 }
 
 fn apply_outline(ui: &AppWindow, project: &Project) {

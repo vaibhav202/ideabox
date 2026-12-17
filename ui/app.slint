@@ -68,6 +68,9 @@ export struct ProjectRow {
 component CreateForm inherits VerticalLayout {
     in-out property <string> topic-text;
     in-out property <int> topic-type: 2;
+    in property <[string]> suggestions: ["Yellow by Coldplay", "Interstellar"];
+    in property <[ProjectRow]> history;
+    in property <int> tip: 0;
     in-out property <color> backdrop: Theme.surface;
     in property <color> recent-fill: Theme.surface-low;
     callback generate-requested();
@@ -119,24 +122,40 @@ component CreateForm inherits VerticalLayout {
             color: Theme.on-surface;
         }
 
-        ListItemCard {
-            icon: Icons.music;
-            headline: "Yellow by Coldplay";
-            meta: "A song with a story behind it";
+        // Two suggestions rotate every 5 s (driven from the window timer).
+        for s[idx] in root.suggestions: ListItemCard {
+            visible: root.suggestions.length > 0
+                && (idx == Math.mod(root.tip, max(1, root.suggestions.length))
+                || idx == Math.mod(root.tip + 1, max(1, root.suggestions.length)));
+            icon: Icons.spark;
+            headline: s;
+            meta: "Based on what you make";
             fill-color: root.recent-fill;
             clicked => {
-                root.topic-text = "Yellow by Coldplay";
+                root.topic-text = s;
                 root.topic-type = 2;
             }
         }
+    }
 
-        ListItemCard {
-            icon: Icons.movie;
-            headline: "Interstellar";
-            meta: "A film full of big questions";
+    if root.history.length > 0: VerticalLayout {
+        spacing: 12px;
+
+        Text {
+            text: "Recent";
+            font-family: "Roboto Flex Expanded";
+            font-size: 14px;
+            font-weight: 500;
+            color: Theme.on-surface;
+        }
+
+        for row in root.history: ListItemCard {
+            icon: Icons.history;
+            headline: row.topic;
+            meta: row.title + " · " + row.updated;
             fill-color: root.recent-fill;
             clicked => {
-                root.topic-text = "Interstellar";
+                root.topic-text = row.topic;
                 root.topic-type = 2;
             }
         }
@@ -650,6 +669,7 @@ component PlanContent inherits VerticalLayout {
                             if row.done: IconGlyph {
                                 x: 4px;
                                 y: 4px;
+                                glyph-size: 16px;
                                 source: Icons.check;
                                 tint: Theme.on-primary;
                             }
@@ -1004,6 +1024,11 @@ export component AppWindow inherits Window {
     in-out property <int> topic-type: 2;    // 2 = infer/use general topic
     in-out property <int> video-angle: 0;   // 0 Explainer, 1 Review, 2 Theory
 
+    // Home "Try a topic" rotation + recent history (set from Rust).
+    in-out property <[string]> suggestions: ["Yellow by Coldplay", "Interstellar"];
+    in-out property <[ProjectRow]> history;
+    in-out property <int> tip-index: 0;
+
     // Generated package (set from Rust on generate).
     in-out property <string> pkg-topic: "";
     in-out property <string> pkg-topic-upper: "";
@@ -1071,6 +1096,15 @@ export component AppWindow inherits Window {
         running: root.snackbar-visible;
         triggered => {
             root.snackbar-visible = false;
+        }
+    }
+
+    // Rotate the home topic suggestions every 5 s.
+    Timer {
+        interval: 5s;
+        running: root.suggestions.length > 2;
+        triggered => {
+            root.tip-index = Math.mod(root.tip-index + 1, max(1, root.suggestions.length));
         }
     }
 
@@ -1214,6 +1248,9 @@ export component AppWindow inherits Window {
                     CreateForm {
                         topic-text <=> root.topic-text;
                         topic-type <=> root.topic-type;
+                        suggestions: root.suggestions;
+                        history: root.history;
+                        tip: root.tip-index;
                         generate-requested => {
                             root.start-search();
                         }
@@ -1489,6 +1526,9 @@ export component AppWindow inherits Window {
                                 recent-fill: Theme.surface-container;
                                 topic-text <=> root.topic-text;
                                 topic-type <=> root.topic-type;
+                                suggestions: root.suggestions;
+                                history: root.history;
+                                tip: root.tip-index;
                                 generate-requested => {
                                     root.start-search();
                                 }
