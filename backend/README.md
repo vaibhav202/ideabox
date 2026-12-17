@@ -1,10 +1,11 @@
 # IdeaBox backend (generation proxy)
 
-A tiny Cloudflare Worker that fronts a hosted open-weight model on Groq.
-The app never talks to Groq directly — the API key lives only in the
-worker's secrets, responses are cached per (topic, type, angle), and a
-loose per-IP rate limit guards abuse. Any failure falls back to the app's
-built-in template generator, so the app always works offline too.
+A tiny Cloudflare Worker that fronts a hosted open-weight model on Groq
+and the YouTube Data API. The app never talks to either directly — API
+keys live only in the worker's secrets, responses are cached per
+(topic, type, …), and a loose per-IP rate limit guards abuse. Any
+generation failure falls back to the app's built-in template generator,
+so the app always works offline too.
 
 ## API
 
@@ -25,16 +26,56 @@ Response:
 }
 ```
 
+`POST /search`
+
+```json
+{ "topic": "Yellow", "type": "song" }
+```
+
+Response: the three derived angle cards for the topic, each backed by a
+real YouTube video (search costs 100 quota units; results cached 24h).
+
+```json
+{
+  "topic": "Yellow", "type": "song", "source": "youtube",
+  "angles": [
+    { "kind": "proven",  "videoId": "…", "title": "…", "channelTitle": "…",
+      "thumbnail": "https://i.ytimg.com/vi/…/mqdefault.jpg",
+      "views": 1234567, "viewsPerDay": 4321, "publishedAt": "2020-01-01T00:00:00Z" },
+    { "kind": "rising",  "…": "…" },
+    { "kind": "untried", "…": "…" }
+  ]
+}
+```
+
+Kinds: `proven` = most views, `rising` = best views/day, `untried` =
+newest remaining video from a different channel. Errors:
+`youtube_quota` (503, daily budget used up), `no_results` (404),
+`server_misconfigured` (503, `YOUTUBE_API_KEY` secret not set).
+
+`POST /nudge`
+
+```json
+{ "title": "…", "nudge": "more mysterious", "topic": "Yellow" }
+```
+
+Response: `{ "title": "…rewritten…", "source": "ai", "model": "…" }`.
+
 `GET /` returns a health check.
 
 ## Deploy (one time)
 
 1. Create a free Groq account and an API key: https://console.groq.com
-2. Create a free Cloudflare account, then from this folder:
+2. Create a free Google Cloud project and a **YouTube Data API v3** key:
+   https://console.cloud.google.com → APIs & Services → Library →
+   enable "YouTube Data API v3", then Credentials → Create credentials →
+   API key (restrict it to YouTube Data API v3).
+3. Create a free Cloudflare account, then from this folder:
    ```sh
    npm install
    npx wrangler login
-   npx wrangler secret put GROQ_API_KEY   # paste the Groq key
+   npx wrangler secret put GROQ_API_KEY      # paste the Groq key
+   npx wrangler secret put YOUTUBE_API_KEY   # paste the YouTube key
    ```
 3. (Optional, recommended) enable the response cache:
    ```sh
