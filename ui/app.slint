@@ -501,6 +501,7 @@ component AutoField inherits Rectangle {
         TextInput {
             single-line: false;
             wrap: word-wrap;
+            min-width: 0px;
             font-size: 14px;
             color: root.muted ? Theme.on-surface-variant : Theme.on-surface;
             text <=> root.value;
@@ -566,6 +567,7 @@ component PlanContent inherits VerticalLayout {
         text: root.topic + " · " + root.kind;
         font-size: 13px;
         color: Theme.on-surface-variant;
+        wrap: word-wrap;
     }
 
     if root.loading: VerticalLayout {
@@ -652,13 +654,11 @@ component PlanContent inherits VerticalLayout {
                 for row[idx] in root.outline: HorizontalLayout {
                     spacing: 10px;
 
-                    // Full-height hit strip; the box itself is centered.
-                    Rectangle {
-                        width: 24px;
-                        background: transparent;
+                    // Fixed 24 dp box, centered against the dynamic row height.
+                    VerticalLayout {
+                        alignment: center;
 
-                        box := Rectangle {
-                            y: (parent.height - 24px) / 2;
+                        Rectangle {
                             width: 24px;
                             height: 24px;
                             border-radius: 6px;
@@ -667,17 +667,17 @@ component PlanContent inherits VerticalLayout {
                             border-color: Theme.outline;
 
                             if row.done: IconGlyph {
-                                x: 4px;
-                                y: 4px;
+                                x: (parent.width - 16px) / 2;
+                                y: (parent.height - 16px) / 2;
                                 glyph-size: 16px;
                                 source: Icons.check;
                                 tint: Theme.on-primary;
                             }
-                        }
 
-                        TouchArea {
-                            clicked => {
-                                root.outline-toggled(idx);
+                            TouchArea {
+                                clicked => {
+                                    root.outline-toggled(idx);
+                                }
                             }
                         }
                     }
@@ -772,6 +772,7 @@ component SavedIdeaCard inherits Rectangle {
             font-size: 15px;
             font-weight: 600;
             color: Theme.on-surface;
+            wrap: word-wrap;
         }
 
         Text {
@@ -1233,6 +1234,7 @@ export component AppWindow inherits Window {
 
             // Compact Create (input)
             if root.width < 600px && root.destination == 0 && !root.show-results && !root.show-angles && !root.show-plan: ScrollView {
+                viewport-width: self.width;
                 opacity: 0;
                 animate opacity { duration: 240ms; easing: ease-out; }
                 init => {
@@ -1301,6 +1303,7 @@ export component AppWindow inherits Window {
 
             // Make plan (from angles or library)
             if root.width < 600px && root.destination == 0 && root.show-plan: ScrollView {
+                viewport-width: self.width;
                 opacity: 0;
                 animate opacity { duration: 240ms; easing: ease-out; }
                 init => {
@@ -1430,6 +1433,7 @@ export component AppWindow inherits Window {
 
             // Compact Library
             if root.width < 600px && root.destination == 1 && !root.show-plan: ScrollView {
+                viewport-width: self.width;
                 opacity: 0;
                 animate opacity { duration: 240ms; easing: ease-out; }
                 init => {
@@ -1538,6 +1542,7 @@ export component AppWindow inherits Window {
                 }
 
                 if root.show-plan: ScrollView {
+                    viewport-width: self.width;
                     horizontal-stretch: 1;
                     vertical-stretch: 1;
 

@@ -404,3 +404,9 @@ User feedback: the app felt like too many decisions for someone who just wants Y
 - **Taste-ranked suggestions:** `build_suggestions` scores saved topics by recency (1/(1+rank)) and repeat count, then fills with starter topics. The home "Try a topic" cards rotate through the ranked list every 5 s (window `Timer`, shared index).
 - **Recent list on Create:** the five most recent saved ideas (topic + title + when) sit below Try a topic; tapping one reuses its topic.
 - **Tick + outline copy:** the check glyph is 16 dp inside the 24 dp box (it was a 24 dp glyph at a 4 dp offset, so it looked off-center); copied outlines renumber marked beats from 1.
+
+## 2026-12-18 — M5.10: Width-safe cards and a properly centered outline tick
+
+- **No horizontal spikes:** list cards now wrap their headline/meta and take `min-height` instead of a fixed 64 px (they grow vertically); every main ScrollView pins `viewport-width: self.width`; the plan's topic/kind line and the multiline inputs wrap (`min-width: 0` on the input). Long text can no longer widen a page.
+- **Outline tick:** the checkbox now lives in a centered `VerticalLayout` that fills the dynamic row height, and the check glyph is centered by formula inside its 24 dp box.
+- Outline copy already includes only ticked beats and numbers them from 1.
