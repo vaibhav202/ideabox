@@ -884,9 +884,49 @@ fn setup_window() -> AppWindow {
         }
     });
 
-    // Clipboard integration is a later milestone; the UI already confirms
-    // copies with a snackbar, matching the mock behaviour.
-    ui.on_copy_text(|_text| {});
+    let weak_part = ui.as_weak();
+    let projects_part = projects_state.clone();
+    let current_part = current_state.clone();
+    ui.on_copy_part(move |part| {
+        let id = current_part
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone();
+        let item = {
+            let guard = projects_part.lock().unwrap_or_else(|p| p.into_inner());
+            guard
+                .iter()
+                .find(|p| Some(&p.id) == id.as_ref())
+                .map(|p| match part {
+                    0 => (p.title.clone(), "Title"),
+                    1 => (p.hook.clone(), "Hook"),
+                    2 => (
+                        p.outline
+                            .iter()
+                            .enumerate()
+                            .map(|(i, (t, done))| {
+                                format!("{}. {}{}", i + 1, t, if *done { " [done]" } else { "" })
+                            })
+                            .collect::<Vec<_>>()
+                            .join("\n"),
+                        "Outline",
+                    ),
+                    3 => (p.description.clone(), "Description"),
+                    _ => (p.hashtags.join(" "), "Hashtags"),
+                })
+        };
+        if let (Some((text, label)), Some(ui)) = (item, weak_part.upgrade()) {
+            if !text.is_empty() {
+                ui.invoke_copy_text(text.into());
+                ui.set_snackbar_text(format!("{label} copied").into());
+                ui.set_snackbar_visible(true);
+            }
+        }
+    });
+
+    ui.on_copy_text(move |text| {
+        copy_to_clipboard(text.as_str());
+    });
 
     ui
 }
@@ -1508,6 +1548,97 @@ fn status_bar_dp(app: &slint::android::AndroidApp) -> Option<f32> {
     Some(px as f32 / density)
 }
 
+/// Process JavaVM pointer, captured at startup so later clipboard calls can
+/// attach to Java threads.
+#[cfg(target_os = "android")]
+static ANDROID_VM: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+
+#[cfg(target_os = "android")]
+fn init_clipboard(vm: *mut std::ffi::c_void) {
+    let _ = ANDROID_VM.set(vm as usize);
+}
+
+/// Copies text to the system clipboard. Android uses the app's
+/// ClipboardManager; other platforms keep the snackbar confirmation only.
+fn copy_to_clipboard(text: &str) {
+    #[cfg(target_os = "android")]
+    {
+        android_copy_to_clipboard(text);
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = text;
+    }
+}
+
+#[cfg(target_os = "android")]
+fn android_copy_to_clipboard(text: &str) -> Option<()> {
+    let vm_ptr = *ANDROID_VM.get()? as *mut std::ffi::c_void;
+    // SAFETY: the pointer comes from AndroidApp::vm_as_ptr in android_main;
+    // the process JavaVM outlives the activity.
+    let vm = unsafe { jni::JavaVM::from_raw(vm_ptr.cast()).ok()? };
+    let mut guard = vm.attach_current_thread().ok()?;
+    let env: &mut jni::JNIEnv = &mut guard;
+    let _ = env.exception_clear();
+    let result = (|| -> Option<()> {
+        let activity_thread = env.find_class("android/app/ActivityThread").ok()?;
+        let context = env
+            .call_static_method(
+                &activity_thread,
+                "currentApplication",
+                "()Landroid/app/Application;",
+                &[],
+            )
+            .ok()?
+            .l()
+            .ok()?;
+        let context_class = env.find_class("android/content/Context").ok()?;
+        let service = env
+            .get_static_field(&context_class, "CLIPBOARD_SERVICE", "Ljava/lang/String;")
+            .ok()?
+            .l()
+            .ok()?;
+        let clipboard = env
+            .call_method(
+                &context,
+                "getSystemService",
+                "(Ljava/lang/String;)Ljava/lang/Object;",
+                &[jni::objects::JValue::Object(&service)],
+            )
+            .ok()?
+            .l()
+            .ok()?;
+        let clip_class = env.find_class("android/content/ClipData").ok()?;
+        let label = env.new_string("IdeaBox").ok()?;
+        let value = env.new_string(text).ok()?;
+        let clip = env
+            .call_static_method(
+                &clip_class,
+                "newPlainText",
+                "(Ljava/lang/CharSequence;Ljava/lang/CharSequence;)Landroid/content/ClipData;",
+                &[
+                    jni::objects::JValue::Object(&label),
+                    jni::objects::JValue::Object(&value),
+                ],
+            )
+            .ok()?
+            .l()
+            .ok()?;
+        env.call_method(
+            &clipboard,
+            "setPrimaryClip",
+            "(Landroid/content/ClipData;)V",
+            &[jni::objects::JValue::Object(&clip)],
+        )
+        .ok()?;
+        Some(())
+    })();
+    if result.is_none() {
+        let _ = env.exception_clear();
+    }
+    result
+}
+
 /// Android entry point: the activity loads this library and calls
 /// `android_main` (see `slint::android` module docs).
 #[cfg(target_os = "android")]
@@ -1516,6 +1647,7 @@ fn status_bar_dp(app: &slint::android::AndroidApp) -> Option<f32> {
 pub extern "C" fn android_main(app: slint::android::AndroidApp) {
     let seeds = monet_seeds(&app);
     eprintln!("ideabox monet seeds: {seeds:?}");
+    init_clipboard(app.vm_as_ptr());
     if let Some(dir) = android_files_dir(&app) {
         init_store_path(dir.join("ideabox-projects.json"));
     }

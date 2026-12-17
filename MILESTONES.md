@@ -385,3 +385,10 @@ User feedback: the app felt like too many decisions for someone who just wants Y
 - **More to choose from:** `/search` now returns five original ideas instead of three (five reference videos, schema `minItems/maxItems: 5`, fiveCards set key bumped to `ideas:v3` so old three-idea cache entries are not reused).
 - **Overflow fix:** the idea list now uses one `[IdeaRow]` model with cards constrained to the viewport width (`width: 100%`, `horizontal-stretch: 1`, `viewport-width: self.width` on the scroll areas, wrapped meta text), so long titles no longer widen the view and enable horizontal scrolling. Removed the fixed `angle-kind-0..2` properties and per-card setters.
 - Verified on device: the five-idea screen renders and a horizontal swipe leaves it unchanged while a vertical swipe scrolls (no x-axis scrolling).
+
+## 2026-12-18 — M5.7: Plan fields grow with their content, per-part copy
+
+- **Auto-growing plan fields:** title, opening hook, description, hashtags and every outline row are now multiline `AutoField`s. An invisible mirror `Text` reports the wrapped height so each box expands instead of clipping (the old fixed 48/88/128 px boxes and single-line inputs are gone).
+- **Outline alignment:** the tick box lives in a full-height hit strip and is centered vertically against the (now variable-height) outline row; ticked rows dim.
+- **Copy each part:** copy buttons next to Title, Opening hook, Outline, Description and Hashtags copy that section alone (Copy plan still copies everything). Clipboard is now real on Android via the app's `ClipboardManager` (JNI); the snackbar confirmation stays.
+- Verified on device with a long seeded plan: all fields wrap and grow, no clipping, and a pasted copy of the hashtags appeared in the Create topic field.

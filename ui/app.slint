@@ -19,6 +19,7 @@ import {
     SegmentedButton,
     MediaArtwork,
     IconGlyph,
+    IconButton,
     SetPill,
     TopicSummaryCard,
     OutlinedTextField,
@@ -454,6 +455,72 @@ component AnglesContent inherits VerticalLayout {
     }
 }
 
+// Multiline text field that grows with its content: an invisible mirror Text
+// reports the wrapped height, so long text is never clipped vertically.
+component AutoField inherits Rectangle {
+    in property <string> placeholder-text: "";
+    in-out property <string> value;
+    callback edited(string);
+
+    border-radius: 12px;
+    border-width: 1px;
+    border-color: Theme.outline-variant;
+    background: Theme.surface-low;
+
+    VerticalLayout {
+        padding: 10px;
+
+        mirror := Text {
+            text: root.value + "\n";
+            font-size: 14px;
+            wrap: word-wrap;
+            opacity: 0;
+            height: 0px;
+        }
+
+        TextEdit {
+            height: max(mirror.preferred-height, 20px);
+            font-size: 14px;
+            wrap: word-wrap;
+            placeholder-text: root.placeholder-text;
+            text <=> root.value;
+            edited(t) => {
+                root.edited(t);
+            }
+        }
+    }
+}
+
+// Section label with an optional trailing copy action.
+component FieldLabel inherits HorizontalLayout {
+    in property <string> text;
+    in property <bool> show-copy: true;
+    callback copy-clicked();
+
+    spacing: 4px;
+
+    Text {
+        text: root.text;
+        font-family: "Roboto Flex Expanded";
+        font-size: 13px;
+        font-weight: 600;
+        color: Theme.on-surface;
+        vertical-alignment: center;
+    }
+
+    Rectangle {
+        horizontal-stretch: 1;
+        background: transparent;
+    }
+
+    if root.show-copy: IconButton {
+        icon: Icons.copy;
+        clicked => {
+            root.copy-clicked();
+        }
+    }
+}
+
 component PlanContent inherits VerticalLayout {
     in property <string> topic;
     in property <string> kind;
@@ -471,6 +538,7 @@ component PlanContent inherits VerticalLayout {
     callback outline-toggled(int);
     in-out property <bool> show-details: false;
     callback copy-plan-requested();
+    callback copy-part-requested(int);
 
     spacing: 12px;
 
@@ -509,34 +577,17 @@ component PlanContent inherits VerticalLayout {
         VerticalLayout {
             spacing: 6px;
 
-            Text {
+            FieldLabel {
                 text: "Title";
-                font-family: "Roboto Flex Expanded";
-                font-size: 13px;
-                font-weight: 600;
-                color: Theme.on-surface;
+                copy-clicked => {
+                    root.copy-part-requested(0);
+                }
             }
 
-            Rectangle {
-                height: 48px;
-                border-radius: 12px;
-                border-width: 1px;
-                border-color: Theme.outline-variant;
-                background: Theme.surface-low;
-
-                TextInput {
-                    x: 14px;
-                    y: 14px;
-                    width: parent.width - 28px;
-                    height: 20px;
-                    font-size: 15px;
-                    font-weight: 500;
-                    color: Theme.on-surface;
-                    single-line: true;
-                    text <=> root.plan-title;
-                    edited => {
-                        root.title-edited(self.text);
-                    }
+            AutoField {
+                value <=> root.plan-title;
+                edited(t) => {
+                    root.title-edited(t);
                 }
             }
         }
@@ -544,32 +595,17 @@ component PlanContent inherits VerticalLayout {
         VerticalLayout {
             spacing: 6px;
 
-            Text {
+            FieldLabel {
                 text: "Opening hook — first 15 seconds";
-                font-family: "Roboto Flex Expanded";
-                font-size: 13px;
-                font-weight: 600;
-                color: Theme.on-surface;
+                copy-clicked => {
+                    root.copy-part-requested(1);
+                }
             }
 
-            Rectangle {
-                height: 88px;
-                border-radius: 12px;
-                border-width: 1px;
-                border-color: Theme.outline-variant;
-                background: Theme.surface-low;
-
-                TextEdit {
-                    x: 2px;
-                    y: 2px;
-                    width: parent.width - 4px;
-                    height: parent.height - 4px;
-                    font-size: 14px;
-                    wrap: word-wrap;
-                    text <=> root.plan-hook;
-                    edited(t) => {
-                        root.hook-edited(t);
-                    }
+            AutoField {
+                value <=> root.plan-hook;
+                edited(t) => {
+                    root.hook-edited(t);
                 }
             }
         }
@@ -577,12 +613,11 @@ component PlanContent inherits VerticalLayout {
         VerticalLayout {
             spacing: 6px;
 
-            Text {
+            FieldLabel {
                 text: "Outline";
-                font-family: "Roboto Flex Expanded";
-                font-size: 13px;
-                font-weight: 600;
-                color: Theme.on-surface;
+                copy-clicked => {
+                    root.copy-part-requested(2);
+                }
             }
 
             Text {
@@ -597,19 +632,26 @@ component PlanContent inherits VerticalLayout {
                 for row[idx] in root.outline: HorizontalLayout {
                     spacing: 10px;
 
+                    // Full-height hit strip; the box itself is centered.
                     Rectangle {
                         width: 24px;
-                        height: 24px;
-                        border-radius: 6px;
-                        background: row.done ? Theme.primary : transparent;
-                        border-width: row.done ? 0px : 1.5px;
-                        border-color: Theme.outline;
+                        background: transparent;
 
-                        if row.done: IconGlyph {
-                            x: 4px;
-                            y: 4px;
-                            source: Icons.check;
-                            tint: Theme.on-primary;
+                        box := Rectangle {
+                            y: (parent.height - 24px) / 2;
+                            width: 24px;
+                            height: 24px;
+                            border-radius: 6px;
+                            background: row.done ? Theme.primary : transparent;
+                            border-width: row.done ? 0px : 1.5px;
+                            border-color: Theme.outline;
+
+                            if row.done: IconGlyph {
+                                x: 4px;
+                                y: 4px;
+                                source: Icons.check;
+                                tint: Theme.on-primary;
+                            }
                         }
 
                         TouchArea {
@@ -619,24 +661,12 @@ component PlanContent inherits VerticalLayout {
                         }
                     }
 
-                    Rectangle {
+                    AutoField {
                         horizontal-stretch: 1;
-                        height: 36px;
-                        border-radius: 10px;
-                        background: Theme.surface-low;
-
-                        TextInput {
-                            x: 12px;
-                            y: 8px;
-                            width: parent.width - 24px;
-                            height: 20px;
-                            font-size: 14px;
-                            color: row.done ? Theme.on-surface-variant : Theme.on-surface;
-                            single-line: true;
-                            text: row.title;
-                            edited => {
-                                root.outline-edited(idx, self.text);
-                            }
+                        opacity: row.done ? 0.55 : 1;
+                        value: row.title;
+                        edited(t) => {
+                            root.outline-edited(idx, t);
                         }
                     }
                 }
@@ -656,32 +686,17 @@ component PlanContent inherits VerticalLayout {
             VerticalLayout {
                 spacing: 6px;
 
-                Text {
+                FieldLabel {
                     text: "Description";
-                    font-family: "Roboto Flex Expanded";
-                    font-size: 13px;
-                    font-weight: 600;
-                    color: Theme.on-surface;
+                    copy-clicked => {
+                        root.copy-part-requested(3);
+                    }
                 }
 
-                Rectangle {
-                    height: 128px;
-                    border-radius: 12px;
-                    border-width: 1px;
-                    border-color: Theme.outline-variant;
-                    background: Theme.surface-low;
-
-                    TextEdit {
-                        x: 2px;
-                        y: 2px;
-                        width: parent.width - 4px;
-                        height: parent.height - 4px;
-                        font-size: 14px;
-                        wrap: word-wrap;
-                        text <=> root.plan-desc;
-                        edited(t) => {
-                            root.desc-edited(t);
-                        }
+                AutoField {
+                    value <=> root.plan-desc;
+                    edited(t) => {
+                        root.desc-edited(t);
                     }
                 }
             }
@@ -689,33 +704,17 @@ component PlanContent inherits VerticalLayout {
             VerticalLayout {
                 spacing: 6px;
 
-                Text {
+                FieldLabel {
                     text: "Hashtags";
-                    font-family: "Roboto Flex Expanded";
-                    font-size: 13px;
-                    font-weight: 600;
-                    color: Theme.on-surface;
+                    copy-clicked => {
+                        root.copy-part-requested(4);
+                    }
                 }
 
-                Rectangle {
-                    height: 48px;
-                    border-radius: 12px;
-                    border-width: 1px;
-                    border-color: Theme.outline-variant;
-                    background: Theme.surface-low;
-
-                    TextInput {
-                        x: 14px;
-                        y: 14px;
-                        width: parent.width - 28px;
-                        height: 20px;
-                        font-size: 14px;
-                        color: Theme.primary;
-                        single-line: true;
-                        text <=> root.plan-tags;
-                        edited => {
-                            root.tags-edited(self.text);
-                        }
+                AutoField {
+                    value <=> root.plan-tags;
+                    edited(t) => {
+                        root.tags-edited(t);
                     }
                 }
             }
@@ -1064,6 +1063,7 @@ export component AppWindow inherits Window {
     callback outline-edited(int, string);
     callback outline-toggled(int);
     callback copy-plan();
+    callback copy-part(int);
 
     Timer {
         interval: 2500ms;
@@ -1305,6 +1305,9 @@ export component AppWindow inherits Window {
                         copy-plan-requested => {
                             root.copy-plan();
                         }
+                        copy-part-requested(i) => {
+                            root.copy-part(i);
+                        }
                     }
                 }
             }
@@ -1526,6 +1529,9 @@ export component AppWindow inherits Window {
                         }
                         copy-plan-requested => {
                             root.copy-plan();
+                        }
+                        copy-part-requested(i) => {
+                            root.copy-part(i);
                         }
                     }
                 }
