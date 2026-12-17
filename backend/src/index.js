@@ -5,7 +5,7 @@
 // POST /search  { topic }
 //   -> { topic, angles: [{ kind, title, reason, sourceTitle, channelTitle,
 //        thumbnail, views, publishedAt }], source }
-//        Original AI ideas grounded in three real YouTube reference videos.
+//        Original AI ideas grounded in five real YouTube reference videos.
 // POST /nudge   { title, nudge, topic? }
 //   -> { title, source, model }   (rewrites one title per instruction)
 // POST /plan    { topic, type, angle, mood, title, angleKind?, sourceTitle? }
@@ -167,7 +167,7 @@ const PLAN_SCHEMA = {
   additionalProperties: false,
 };
 
-const IDEAS_PROMPT = `You are a thoughtful YouTube idea partner. The user gives you a topic and three real videos that help establish context. Create exactly three DISTINCT, original video ideas for the user's own channel. Do not copy or lightly rewrite any reference title. Each idea must include:
+const IDEAS_PROMPT = `You are a thoughtful YouTube idea partner. The user gives you a topic and five real videos that help establish context. Create exactly five DISTINCT, original video ideas for the user's own channel. Do not copy or lightly rewrite any reference title. Each idea must include:
 - "angle": a plain-language angle label, 2-5 words (not a category like Proven/Rising/Untried).
 - "title": an original, compelling YouTube title under 100 characters, accurate and not deceptive.
 - "reason": one short sentence explaining why this idea could be interesting to a viewer (under 140 characters).
@@ -178,8 +178,8 @@ const IDEAS_SCHEMA = {
   properties: {
     ideas: {
       type: "array",
-      minItems: 3,
-      maxItems: 3,
+      minItems: 5,
+      maxItems: 5,
       items: {
         type: "object",
         properties: {
@@ -263,7 +263,7 @@ async function handleSearch(env, body) {
   if (!env.YOUTUBE_API_KEY) return json({ error: "server_misconfigured" }, 503);
   if (!env.GROQ_API_KEY) return json({ error: "server_misconfigured" }, 503);
 
-  const cacheKey = `ideas:v2:${type}:${topic.toLowerCase()}`;
+  const cacheKey = `ideas:v3:${type}:${topic.toLowerCase()}`;
   if (env.CACHE) {
     const hit = await env.CACHE.get(cacheKey, { type: "json" });
     if (hit) return json({ ...hit, source: "cache" });
@@ -294,41 +294,41 @@ async function handleSearch(env, body) {
     .filter((v) => v.videoId && v.title);
   if (!vids.length) return json({ error: "no_results" }, 404);
 
-  // Pick the first three relevant videos from different channels where possible.
+  // Pick the first five relevant videos from different channels where possible.
   const chosen = [];
   const channels = new Set();
   for (const v of vids) {
     if (!channels.has(v.channelTitle)) {
       chosen.push(v);
       channels.add(v.channelTitle);
-      if (chosen.length === 3) break;
+      if (chosen.length === 5) break;
     }
   }
   for (const v of vids) {
-    if (chosen.length === 3) break;
+    if (chosen.length === 5) break;
     if (!chosen.includes(v)) chosen.push(v);
   }
 
-  const references = chosen.slice(0, 3);
+  const references = chosen.slice(0, 5);
   const sourceList = references
     .map((v, i) => `${i + 1}. ${v.title} — ${v.channelTitle}`)
     .join("\n");
   const { parsed, model, errorResponse } = await groqChat(env, {
     system: IDEAS_PROMPT,
-    user: `Topic: ${topic}\nTopic type: ${type}\nReference videos (inspiration only; do not copy):\n${sourceList}\nWrite three original ideas.`,
+    user: `Topic: ${topic}\nTopic type: ${type}\nReference videos (inspiration only; do not copy):\n${sourceList}\nWrite five original ideas.`,
     schemaName: "original_video_ideas",
     schema: IDEAS_SCHEMA,
     maxTokens: 1400,
   });
   if (errorResponse) return errorResponse;
   const ideas = (Array.isArray(parsed.ideas) ? parsed.ideas : [])
-    .slice(0, 3)
+    .slice(0, 5)
     .map((idea) => ({
       angle: String(idea.angle || "").trim().slice(0, 50),
       title: String(idea.title || "").trim().slice(0, 100),
       reason: String(idea.reason || "").trim().slice(0, 140),
     }));
-  if (ideas.length !== 3 || ideas.some((i) => !i.angle || !i.title || !i.reason)) {
+  if (ideas.length !== 5 || ideas.some((i) => !i.angle || !i.title || !i.reason)) {
     return json({ error: "invalid_ideas" }, 502);
   }
   const angles = ideas.map((idea, i) => ({

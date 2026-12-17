@@ -332,48 +332,32 @@ fn fetch_thumbnail(url: &str) -> Option<(u32, u32, Vec<u8>)> {
     Some((img.width(), img.height(), img.into_raw()))
 }
 
-fn apply_angle(
-    ui: &AppWindow,
-    index: usize,
-    angle: &RemoteAngle,
-    thumb: Option<(u32, u32, Vec<u8>)>,
-) {
-    let kind = kind_label(&angle.kind);
-    let meta = format!(
-        "Inspired by: {} · {}",
-        angle.source_title, angle.channel_title
-    );
-    let img = match thumb {
-        Some((w, h, raw)) => {
-            let mut buf = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::new(w, h);
-            buf.make_mut_bytes().copy_from_slice(&raw);
-            slint::Image::from_rgba8(buf)
-        }
-        None => slint::Image::default(),
-    };
-    match index {
-        0 => {
-            ui.set_angle_kind_0(kind.into());
-            ui.set_angle_title_0(angle.title.clone().into());
-            ui.set_angle_reason_0(angle.reason.clone().into());
-            ui.set_angle_meta_0(meta.into());
-            ui.set_angle_thumb_0(img);
-        }
-        1 => {
-            ui.set_angle_kind_1(kind.into());
-            ui.set_angle_title_1(angle.title.clone().into());
-            ui.set_angle_reason_1(angle.reason.clone().into());
-            ui.set_angle_meta_1(meta.into());
-            ui.set_angle_thumb_1(img);
-        }
-        _ => {
-            ui.set_angle_kind_2(kind.into());
-            ui.set_angle_title_2(angle.title.clone().into());
-            ui.set_angle_reason_2(angle.reason.clone().into());
-            ui.set_angle_meta_2(meta.into());
-            ui.set_angle_thumb_2(img);
-        }
-    }
+fn build_idea_rows(angles: &[RemoteAngle], thumbs: &[Option<(u32, u32, Vec<u8>)>]) -> Vec<IdeaRow> {
+    angles
+        .iter()
+        .enumerate()
+        .map(|(i, angle)| {
+            let thumbnail = match thumbs.get(i).and_then(Option::as_ref) {
+                Some((w, h, raw)) => {
+                    let mut buf = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::new(*w, *h);
+                    buf.make_mut_bytes().copy_from_slice(raw);
+                    slint::Image::from_rgba8(buf)
+                }
+                None => slint::Image::default(),
+            };
+            IdeaRow {
+                angle: kind_label(&angle.kind).into(),
+                title: angle.title.clone().into(),
+                reason: angle.reason.clone().into(),
+                reference: format!(
+                    "Inspired by: {} · {}",
+                    angle.source_title, angle.channel_title
+                )
+                .into(),
+                thumbnail,
+            }
+        })
+        .collect()
 }
 
 /// Offline nudge: "shorter" trims at a word boundary; anything else keeps
@@ -618,36 +602,35 @@ fn setup_window() -> AppWindow {
         }
     });
 
-    // YouTube angles: /search -> three angle cards (thumbnails decoded here).
+    // YouTube ideas: five original cards with YouTube thumbnails as references.
     let angles_state: Arc<std::sync::Mutex<Vec<RemoteAngle>>> =
+        Arc::new(std::sync::Mutex::new(Vec::new()));
+    let thumbs_state: Arc<std::sync::Mutex<Vec<Option<(u32, u32, Vec<u8>)>>>> =
         Arc::new(std::sync::Mutex::new(Vec::new()));
     let weak_search = ui.as_weak();
     let angles_search = angles_state.clone();
+    let thumbs_search = thumbs_state.clone();
     ui.on_search_angles(move |topic, topic_type| {
         let weak = weak_search.clone();
         let state = angles_search.clone();
+        let thumb_state = thumbs_search.clone();
         let topic = topic.to_string();
         std::thread::spawn(move || match fetch_angles(&topic, topic_type) {
             Ok(angles) => {
                 let thumbs: Vec<Option<(u32, u32, Vec<u8>)>> = angles
                     .iter()
-                    .take(3)
                     .map(|a| fetch_thumbnail(&a.thumbnail))
                     .collect();
-                {
-                    let mut guard = state.lock().unwrap_or_else(|p| p.into_inner());
-                    *guard = angles.clone();
-                }
+                *state.lock().unwrap_or_else(|p| p.into_inner()) = angles.clone();
+                *thumb_state.lock().unwrap_or_else(|p| p.into_inner()) = thumbs.clone();
                 let _ = slint::invoke_from_event_loop(move || {
                     let Some(ui) = weak.upgrade() else {
                         return;
                     };
                     ui.set_angles_loading(false);
                     ui.set_angle_sel(0);
-                    for (i, angle) in angles.iter().take(3).enumerate() {
-                        let thumb = thumbs.get(i).and_then(|t| t.clone());
-                        apply_angle(&ui, i, angle, thumb);
-                    }
+                    let rows = build_idea_rows(&angles, &thumbs);
+                    ui.set_ideas(ModelRc::new(VecModel::from(rows)));
                 });
             }
             Err(msg) => {
@@ -664,18 +647,20 @@ fn setup_window() -> AppWindow {
         });
     });
 
-    // Title nudge: rewrites the selected angle's title in place.
+    // Optional title tweak: update one selected idea without changing its source.
     let weak_nudge = ui.as_weak();
     let angles_nudge = angles_state.clone();
+    let thumbs_nudge = thumbs_state.clone();
     ui.on_apply_nudge(move |nudge| {
         let weak = weak_nudge.clone();
         let state = angles_nudge.clone();
+        let thumb_state = thumbs_nudge.clone();
         let nudge = nudge.to_string();
         std::thread::spawn(move || {
             let Some(ui) = weak.upgrade() else {
                 return;
             };
-            let sel = ui.get_angle_sel().clamp(0, 2) as usize;
+            let sel = ui.get_angle_sel().clamp(0, 4) as usize;
             let title = {
                 let guard = state.lock().unwrap_or_else(|p| p.into_inner());
                 guard.get(sel).map(|a| a.title.clone())
@@ -689,21 +674,23 @@ fn setup_window() -> AppWindow {
                 return;
             };
             let new_title = fetch_nudge(&title, &nudge);
-            {
+            let updated = {
                 let mut guard = state.lock().unwrap_or_else(|p| p.into_inner());
                 if let Some(a) = guard.get_mut(sel) {
-                    a.title = new_title.clone();
+                    a.title = new_title;
                 }
-            }
+                guard.clone()
+            };
+            let thumbs = thumb_state
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .clone();
             let _ = slint::invoke_from_event_loop(move || {
                 let Some(ui) = weak.upgrade() else {
                     return;
                 };
-                match sel {
-                    0 => ui.set_angle_title_0(new_title.into()),
-                    1 => ui.set_angle_title_1(new_title.into()),
-                    _ => ui.set_angle_title_2(new_title.into()),
-                }
+                let rows = build_idea_rows(&updated, &thumbs);
+                ui.set_ideas(ModelRc::new(VecModel::from(rows)));
                 ui.set_nudge_busy(false);
             });
         });
@@ -727,7 +714,7 @@ fn setup_window() -> AppWindow {
         let Some(ui) = weak_plan.upgrade() else {
             return;
         };
-        let sel = ui.get_angle_sel().clamp(0, 2) as usize;
+        let sel = ui.get_angle_sel().clamp(0, 4) as usize;
         let angle = {
             let guard = angles_plan.lock().unwrap_or_else(|p| p.into_inner());
             guard.get(sel).cloned()

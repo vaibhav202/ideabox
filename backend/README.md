@@ -1,6 +1,6 @@
 # IdeaBox backend (generation proxy)
 
-A Cloudflare Worker that combines YouTube Data API search with Groq's open-weight model. It returns three original ideas grounded in real video references, then drafts an optional plan. API keys stay in Worker secrets. Search results are KV-cached for 24 hours; one uncached topic search costs 100 YouTube quota units. Plan generation can fall back to a built-in template; finding ideas requires internet and a YouTube key.
+A Cloudflare Worker that combines YouTube Data API search with Groq's open-weight model. It returns five original ideas grounded in real video references, then drafts an optional plan. API keys stay in Worker secrets. Search results are KV-cached for 24 hours; one uncached topic search costs 100 YouTube quota units. Plan generation can fall back to a built-in template; finding ideas requires internet and a YouTube key.
 
 ## API
 
@@ -11,7 +11,7 @@ A Cloudflare Worker that combines YouTube Data API search with Groq's open-weigh
 ```
 
 The Worker fetches relevant YouTube snippets and thumbnails, then returns
-three original ideas. Reference videos are labeled as inspiration and are
+five original ideas. Reference videos are labeled as inspiration and are
 not copied into the generated title.
 
 ```json

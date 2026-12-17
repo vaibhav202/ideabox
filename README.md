@@ -1,10 +1,10 @@
 # IdeaBox
 
-IdeaBox helps creators find one good YouTube idea without making them configure a workflow. Type a topic; get three original video ideas, grounded by real YouTube references. Choose one if it clicks, optionally adjust the title, and build a plan only when you're ready. Your saved ideas are kept in a simple Library list.
+IdeaBox helps creators find one good YouTube idea without making them configure a workflow. Type a topic; get five original video ideas, grounded by real YouTube references. Choose one if it clicks, optionally adjust the title, and build a plan only when you're ready. Your saved ideas are kept in a simple Library list.
 
 ## Features
 
-- **Three original ideas** — each card has a fresh title, a short explanation of why it might interest viewers, and a real YouTube thumbnail clearly labeled as inspiration.
+- **Five original ideas** — each card has a fresh title, a short explanation of why it might interest viewers, and a real YouTube thumbnail clearly labeled as inspiration.
 - **Choose only if you want to** — select an idea, optionally open “Adjust the title,” then build its plan. No required angle, tone, mood, or category setup.
 - **Plan when ready** — the plan starts with the title, 15-second hook, and short outline. Description and hashtags are optional details; outline beats can be ticked off as you work. Edits save automatically.
 - **Simple Library** — saved ideas persist on-device in a straightforward list. Tap any item to continue.
@@ -22,7 +22,7 @@ Slint/Rust app ──HTTPS──▶ Cloudflare Worker ──▶ YouTube Data API
 
 Getting new ideas needs an internet connection and the YouTube API. If plan generation is unavailable, the app can still make a starter plan locally.
 
-The worker searches YouTube for reference videos, then asks the model for three distinct original ideas grounded in those references. It returns the generated title, a short viewer-focused rationale, and a real thumbnail/source label for each card. Reference titles are context only—the model is instructed not to copy them. Search results are cached for 24 hours; one fresh search costs 100 YouTube Data API quota units. Choosing an idea calls `/plan` for the hook, outline, description, and hashtags. The app performs network work on background threads and saves plans locally as JSON.
+The worker searches YouTube for reference videos, then asks the model for five distinct original ideas grounded in those references. It returns the generated title, a short viewer-focused rationale, and a real thumbnail/source label for each card. Reference titles are context only—the model is instructed not to copy them. Search results are cached for 24 hours; one fresh search costs 100 YouTube Data API quota units. Choosing an idea calls `/plan` for the hook, outline, description, and hashtags. The app performs network work on background threads and saves plans locally as JSON.
 
 `POST /search` request:
 

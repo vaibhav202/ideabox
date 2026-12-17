@@ -379,3 +379,9 @@ User feedback: the app felt like too many decisions for someone who just wants Y
 
 - Desktop `cargo build`, Android `cargo apk2 build --lib --target aarch64-linux-android`, `cargo fmt --check`, and the MD3 palette contrast test pass.
 - Simplified APK installed without foregrounding (the user was actively using the phone); no fresh on-device screenshot yet. **Penpot mocks are not synced to this simplification pass yet**; the v2 source page remains untouched.
+
+## 2026-12-17 — M5.6: Five ideas per search + single-axis scrolling
+
+- **More to choose from:** `/search` now returns five original ideas instead of three (five reference videos, schema `minItems/maxItems: 5`, fiveCards set key bumped to `ideas:v3` so old three-idea cache entries are not reused).
+- **Overflow fix:** the idea list now uses one `[IdeaRow]` model with cards constrained to the viewport width (`width: 100%`, `horizontal-stretch: 1`, `viewport-width: self.width` on the scroll areas, wrapped meta text), so long titles no longer widen the view and enable horizontal scrolling. Removed the fixed `angle-kind-0..2` properties and per-card setters.
+- Verified on device: the five-idea screen renders and a horizontal swipe leaves it unchanged while a vertical swipe scrolls (no x-axis scrolling).
