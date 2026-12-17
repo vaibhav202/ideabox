@@ -1,0 +1,18 @@
+name = "ideabox-api"
+main = "src/index.js"
+compatibility_date = "2024-11-01"
+
+# Groq model(s), open weights. Comma-separated list = fallback chain
+# (each model has its own free quota). Note: llama-3.1-8b-instant is
+# Enterprise-only now and 404s on the free plan; use gpt-oss-20b /
+# gpt-oss-120b / qwen3.8-27b. Can also be set as a dashboard variable
+# or `wrangler secret put GROQ_MODEL` without redeploying.
+[vars]
+GROQ_MODEL = "openai/gpt-oss-20b"
+
+# Optional response cache. Create with:
+#   npx wrangler kv namespace create CACHE
+# then uncomment and paste the printed id:
+# [[kv_namespaces]]
+binding = "CACHE"
+id = "bc5e8a830ad5416c91c44918fee6cca7"
