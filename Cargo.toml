@@ -11,6 +11,8 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # JPEG decoding for YouTube thumbnails (pure Rust, Android-safe).
 image = { version = "0.25", default-features = false, features = ["jpeg"] }
+# Color science for MD3 tonal palette generation (pure Rust).
+palette = "0.7"
 
 # Backend (InnerTube/YouTube) is desktop-first for now; its JS dependency
 # (rquickjs) ships no Android bindings, so exclude it from Android builds.

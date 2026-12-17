@@ -787,8 +787,151 @@ fn setup_window() -> AppWindow {
 /// Desktop entry point used by `src/main.rs`.
 pub fn run_desktop() {
     let ui = setup_window();
+    {
+        use slint::ComponentHandle;
+        let theme = ui.global::<Theme>();
+        apply_palettes(&theme, (0x67, 0x50, 0xA4), (0x62, 0x5B, 0x71));
+    }
     ui.show().expect("failed to show the main window");
     slint::run_event_loop().expect("event loop failed");
+}
+
+// --- MD3 tonal palette generation -------------------------------------
+//
+// Roles are generated as CIE Lch tones (tone = L*) from the primary and
+// secondary seeds, following the Tonal Spot scheme. Because every text/
+// background pair sits at spec tone distances (e.g. on-primary T100 on
+// primary T40), WCAG contrast holds by construction for any seed — unlike
+// naive RGB mixing toward black/white, whose lightness steps drift with
+// the seed hue. Neutral palettes reuse the primary hue at reduced chroma.
+
+use palette::{FromColor, Lab, LabHue, Lch, LinSrgb, Srgb, Xyz};
+
+const ROLE_COUNT: usize = 16;
+
+/// Role order used everywhere below (matches `apply_palettes` setters):
+/// primary, on-primary, primary-container, on-primary-container,
+/// secondary-container, on-secondary-container, surface, on-surface,
+/// on-surface-variant, surface-low, surface-container, surface-high,
+/// outline, outline-variant, inverse-surface, inverse-on-surface.
+const LIGHT_TONES: [(usize, f32); ROLE_COUNT] = [
+    (0, 40.0),  // primary
+    (0, 100.0), // on-primary
+    (0, 90.0),  // primary-container
+    (0, 10.0),  // on-primary-container
+    (1, 90.0),  // secondary-container
+    (1, 10.0),  // on-secondary-container
+    (2, 99.0),  // surface
+    (2, 10.0),  // on-surface
+    (3, 30.0),  // on-surface-variant
+    (2, 96.0),  // surface-low
+    (2, 94.0),  // surface-container
+    (2, 92.0),  // surface-high
+    (3, 50.0),  // outline
+    (3, 80.0),  // outline-variant
+    (2, 20.0),  // inverse-surface
+    (2, 95.0),  // inverse-on-surface
+];
+
+const DARK_TONES: [(usize, f32); ROLE_COUNT] = [
+    (0, 80.0), // primary
+    (0, 20.0), // on-primary
+    (0, 30.0), // primary-container
+    (0, 90.0), // on-primary-container
+    (1, 30.0), // secondary-container
+    (1, 90.0), // on-secondary-container
+    (2, 6.0),  // surface
+    (2, 90.0), // on-surface
+    (3, 80.0), // on-surface-variant
+    (2, 10.0), // surface-low
+    (2, 12.0), // surface-container
+    (2, 17.0), // surface-high
+    (3, 60.0), // outline
+    (3, 30.0), // outline-variant
+    (2, 90.0), // inverse-surface
+    (2, 20.0), // inverse-on-surface
+];
+
+fn srgb_to_lch(r: u8, g: u8, b: u8) -> (f32, f32) {
+    let srgb = Srgb::new(r as f32 / 255.0, g as f32 / 255.0, b as f32 / 255.0);
+    let lin: LinSrgb = srgb.into_linear();
+    let xyz = Xyz::from_color(lin);
+    let lab = Lab::from_color(xyz);
+    let lch = Lch::from_color(lab);
+    (lch.hue.into_positive_degrees(), lch.chroma)
+}
+
+fn tone_rgb(hue: f32, chroma: f32, tone: f32) -> (u8, u8, u8) {
+    let lch = Lch::new(tone, chroma, LabHue::from_degrees(hue));
+    let lab = Lab::from_color(lch);
+    let xyz = Xyz::from_color(lab);
+    let lin = LinSrgb::from_color(xyz);
+    let srgb: Srgb<f32> = Srgb::from_color(lin);
+    let cl = |c: f32| (c.clamp(0.0, 1.0) * 255.0).round() as u8;
+    (cl(srgb.red), cl(srgb.green), cl(srgb.blue))
+}
+
+/// Generates [light, dark] role colors from primary/secondary seeds.
+/// Palette indices: 0 = primary, 1 = secondary, 2 = neutral, 3 = neutral-variant.
+fn generate_palettes(
+    primary: (u8, u8, u8),
+    secondary: (u8, u8, u8),
+) -> [[(u8, u8, u8); ROLE_COUNT]; 2] {
+    let (ph, pc) = srgb_to_lch(primary.0, primary.1, primary.2);
+    let (sh, sc) = srgb_to_lch(secondary.0, secondary.1, secondary.2);
+    let p_chroma = pc.min(48.0);
+    let pals: [(f32, f32); 4] = [
+        (ph, p_chroma),
+        (sh, sc.min(32.0)),
+        (ph, (p_chroma / 6.0).min(8.0)),
+        (ph, (p_chroma / 3.0).min(16.0)),
+    ];
+    let build = |spec: &[(usize, f32); ROLE_COUNT]| -> [(u8, u8, u8); ROLE_COUNT] {
+        std::array::from_fn(|i| {
+            let (p, t) = spec[i];
+            let (h, c) = pals[p];
+            tone_rgb(h, c, t)
+        })
+    };
+    [build(&LIGHT_TONES), build(&DARK_TONES)]
+}
+
+fn apply_palettes(theme: &Theme, primary: (u8, u8, u8), secondary: (u8, u8, u8)) {
+    use slint::ComponentHandle;
+    let [light, dark] = generate_palettes(primary, secondary);
+    let c = |v: (u8, u8, u8)| slint::Color::from_rgb_u8(v.0, v.1, v.2);
+    theme.set_primary_light(c(light[0]));
+    theme.set_on_primary_light(c(light[1]));
+    theme.set_primary_container_light(c(light[2]));
+    theme.set_on_primary_container_light(c(light[3]));
+    theme.set_secondary_container_light(c(light[4]));
+    theme.set_on_secondary_container_light(c(light[5]));
+    theme.set_surface_light(c(light[6]));
+    theme.set_on_surface_light(c(light[7]));
+    theme.set_on_surface_variant_light(c(light[8]));
+    theme.set_surface_low_light(c(light[9]));
+    theme.set_surface_container_light(c(light[10]));
+    theme.set_surface_high_light(c(light[11]));
+    theme.set_outline_light(c(light[12]));
+    theme.set_outline_variant_light(c(light[13]));
+    theme.set_inverse_surface_light(c(light[14]));
+    theme.set_inverse_on_surface_light(c(light[15]));
+    theme.set_primary_dark(c(dark[0]));
+    theme.set_on_primary_dark(c(dark[1]));
+    theme.set_primary_container_dark(c(dark[2]));
+    theme.set_on_primary_container_dark(c(dark[3]));
+    theme.set_secondary_container_dark(c(dark[4]));
+    theme.set_on_secondary_container_dark(c(dark[5]));
+    theme.set_surface_dark(c(dark[6]));
+    theme.set_on_surface_dark(c(dark[7]));
+    theme.set_on_surface_variant_dark(c(dark[8]));
+    theme.set_surface_low_dark(c(dark[9]));
+    theme.set_surface_container_dark(c(dark[10]));
+    theme.set_surface_high_dark(c(dark[11]));
+    theme.set_outline_dark(c(dark[12]));
+    theme.set_outline_variant_dark(c(dark[13]));
+    theme.set_inverse_surface_dark(c(dark[14]));
+    theme.set_inverse_on_surface_dark(c(dark[15]));
 }
 
 /// Fetches the wallpaper's Monet seed colors (primary, secondary, tertiary)
@@ -952,20 +1095,77 @@ pub extern "C" fn android_main(app: slint::android::AndroidApp) {
     let inset = status_bar_dp(&app);
     slint::android::init(app).expect("failed to initialize the Android backend");
     let ui = setup_window();
-    if let Some((primary, secondary, tertiary)) = seeds {
+    {
         use slint::ComponentHandle;
         let theme = ui.global::<Theme>();
-        let rgb = |v: i32| {
-            slint::Color::from_rgb_u8((v >> 16) as u8, (v >> 8) as u8, v as u8)
+        let unpack = |v: i32| ((v >> 16) as u8, (v >> 8) as u8, v as u8);
+        let (primary, secondary) = match seeds {
+            Some((p, s, _tertiary)) => (unpack(p), unpack(s)),
+            None => ((0x67, 0x50, 0xA4), (0x62, 0x5B, 0x71)),
         };
-        theme.set_monet_primary_seed(rgb(primary));
-        theme.set_monet_secondary_seed(rgb(secondary));
-        theme.set_monet_tertiary_seed(rgb(tertiary));
-        theme.set_use_monet(true);
+        apply_palettes(&theme, primary, secondary);
     }
     if let Some(dp) = inset {
         ui.set_top_inset(dp);
     }
     ui.show().expect("failed to show the main window");
     slint::run_event_loop_until_quit().expect("event loop failed");
+}
+
+#[cfg(test)]
+mod palette_tests {
+    use super::generate_palettes;
+
+    fn luminance(c: (u8, u8, u8)) -> f64 {
+        let ch = |v: u8| {
+            let v = v as f64 / 255.0;
+            if v <= 0.03928 {
+                v / 12.92
+            } else {
+                ((v + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        0.2126 * ch(c.0) + 0.7152 * ch(c.1) + 0.0722 * ch(c.2)
+    }
+
+    fn contrast(a: (u8, u8, u8), b: (u8, u8, u8)) -> f64 {
+        let (x, y) = (luminance(a), luminance(b));
+        let (hi, lo) = if x >= y { (x, y) } else { (y, x) };
+        (hi + 0.05) / (lo + 0.05)
+    }
+
+    #[test]
+    fn generated_palettes_meet_m3_contrast() {
+        // (text role, background role) per the ROLE_COUNT order in lib.rs.
+        const PAIRS: [(usize, usize); 8] = [
+            (1, 0), // on-primary on primary (filled buttons)
+            (3, 2), // on-primary-container on primary-container (chips)
+            (5, 4), // on-secondary-container on secondary-container (selected cards)
+            (0, 9), // primary text on surface-low (hashtags on cards)
+            (7, 6), // on-surface on surface
+            (8, 6), // on-surface-variant on surface (meta text)
+            (8, 9), // on-surface-variant on surface-low (meta on cards)
+            (7, 9), // on-surface on surface-low
+        ];
+        let seeds: [((u8, u8, u8), (u8, u8, u8)); 6] = [
+            ((0x67, 0x50, 0xA4), (0x62, 0x5B, 0x71)), // baseline purple
+            ((0x15, 0x65, 0xC0), (0x47, 0x6F, 0x9E)), // blue
+            ((0xE6, 0x51, 0x00), (0xA6, 0x5A, 0x2C)), // orange (failed with naive mixing)
+            ((0xF9, 0xA8, 0x25), (0x8D, 0x6E, 0x2F)), // amber/yellow
+            ((0x2E, 0x7D, 0x32), (0x5B, 0x7A, 0x5E)), // green
+            ((0xAD, 0x14, 0x57), (0x7A, 0x4A, 0x63)), // pink
+        ];
+        for (p, s) in seeds {
+            let [light, dark] = generate_palettes(p, s);
+            for (scheme, pal) in [("light", light), ("dark", dark)] {
+                for (a, b) in PAIRS {
+                    let ratio = contrast(pal[a], pal[b]);
+                    assert!(
+                        ratio >= 4.5,
+                        "{scheme} seed {p:?}/{s:?}: role {a} on {b} = {ratio:.2} < 4.5"
+                    );
+                }
+            }
+        }
+    }
 }

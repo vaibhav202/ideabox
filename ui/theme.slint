@@ -1,13 +1,15 @@
 // Semantic Material 3 (Tonal Spot) tokens, ported from the Penpot foundation.
 //
 // Scheme selection: `preference` (system | light | dark) resolves to the
-// effective `dark` flag, following the OS scheme by default. On Android,
-// when the wallpaper seed colors are available (`use-monet`), roles derive
-// from those seeds (Material You dynamic color); otherwise the static
-// Tonal Spot baseline below is used on every platform.
+// effective `dark` flag, following the OS scheme by default.
 //
-// Note: Slint's Color.mix(other, factor) follows Sass semantics — `factor`
-// is the weight of the FIRST color (self), so mix(black, 0.07) is 93% black.
+// Role colors are generated in Rust (`generate_palettes` in src/lib.rs)
+// from the primary/secondary seeds — the Android wallpaper Monet accents
+// when available, otherwise the static purple baseline — using proper
+// CIE Lch tonal steps per the MD3 Tonal Spot scheme. That keeps every
+// text/background pair at spec tone distances, so WCAG contrast holds for
+// any seed. The hex values below are the static baseline defaults shown
+// before Rust applies the generated palettes at startup.
 
 import { Palette } from "std-widgets.slint";
 
@@ -21,28 +23,57 @@ export global Theme {
     in-out property <ThemePreference> preference: ThemePreference.system;
     out property <bool> dark: preference == ThemePreference.dark ? true : preference == ThemePreference.light ? false : Palette.color-scheme == ColorScheme.dark;
 
-    // Monet seeds (Android wallpaper colors, set from Rust at startup).
-    in-out property <bool> use-monet: false;
-    in-out property <color> monet-primary-seed: #6750A4;
-    in-out property <color> monet-secondary-seed: #625B71;
-    in-out property <color> monet-tertiary-seed: #7D5260;
+    // Generated role sets (Rust, at startup). Defaults = MD3 baseline.
+    in-out property <color> primary-light: #6750A4;
+    in-out property <color> on-primary-light: #FFFFFF;
+    in-out property <color> primary-container-light: #EADDFF;
+    in-out property <color> on-primary-container-light: #21005D;
+    in-out property <color> secondary-container-light: #E8DEF8;
+    in-out property <color> on-secondary-container-light: #1D192B;
+    in-out property <color> surface-light: #FEF7FF;
+    in-out property <color> on-surface-light: #1D1B20;
+    in-out property <color> on-surface-variant-light: #49454F;
+    in-out property <color> surface-low-light: #F7F2FA;
+    in-out property <color> surface-container-light: #F3EDF7;
+    in-out property <color> surface-high-light: #ECE6F0;
+    in-out property <color> outline-light: #79747E;
+    in-out property <color> outline-variant-light: #CAC4D0;
+    in-out property <color> inverse-surface-light: #322F35;
+    in-out property <color> inverse-on-surface-light: #F5EFF7;
 
-    out property <color> primary: use-monet ? (dark ? monet-primary-seed.mix(#FFFFFF, 0.65) : monet-primary-seed) : (dark ? #D0BCFF : #6750A4);
-    out property <color> on-primary: use-monet ? (dark ? monet-primary-seed.mix(#000000, 0.20) : #FFFFFF) : (dark ? #381E72 : #FFFFFF);
-    out property <color> primary-container: use-monet ? (dark ? monet-primary-seed.mix(#000000, 0.45) : monet-primary-seed.mix(#FFFFFF, 0.22)) : (dark ? #4F378B : #EADDFF);
-    out property <color> on-primary-container: use-monet ? (dark ? monet-primary-seed.mix(#FFFFFF, 0.18) : monet-primary-seed.mix(#000000, 0.22)) : (dark ? #EADDFF : #21005D);
-    out property <color> secondary-container: use-monet ? (dark ? monet-secondary-seed.mix(#000000, 0.45) : monet-secondary-seed.mix(#FFFFFF, 0.22)) : (dark ? #4A4458 : #E8DEF8);
-    out property <color> on-secondary-container: use-monet ? (dark ? monet-secondary-seed.mix(#FFFFFF, 0.18) : monet-secondary-seed.mix(#000000, 0.22)) : (dark ? #E8DEF8 : #1D192B);
-    out property <color> surface: use-monet ? (dark ? monet-primary-seed.mix(#000000, 0.07) : monet-primary-seed.mix(#FFFFFF, 0.04)) : (dark ? #141218 : #FEF7FF);
-    out property <color> on-surface: use-monet ? (dark ? monet-primary-seed.mix(#FFFFFF, 0.12) : monet-primary-seed.mix(#000000, 0.12)) : (dark ? #E6E0E9 : #1D1B20);
-    out property <color> on-surface-variant: use-monet ? (dark ? monet-primary-seed.mix(#FFFFFF, 0.38) : monet-primary-seed.mix(#000000, 0.38)) : (dark ? #CAC4D0 : #49454F);
-    out property <color> surface-low: use-monet ? (dark ? monet-primary-seed.mix(#000000, 0.10) : monet-primary-seed.mix(#FFFFFF, 0.06)) : (dark ? #1D1B20 : #F7F2FA);
-    out property <color> surface-container: use-monet ? (dark ? monet-primary-seed.mix(#000000, 0.13) : monet-primary-seed.mix(#FFFFFF, 0.08)) : (dark ? #211F26 : #F3EDF7);
-    out property <color> surface-high: use-monet ? (dark ? monet-primary-seed.mix(#000000, 0.17) : monet-primary-seed.mix(#FFFFFF, 0.12)) : (dark ? #2B2930 : #ECE6F0);
-    out property <color> outline: use-monet ? (dark ? monet-primary-seed.mix(#FFFFFF, 0.55) : monet-primary-seed.mix(#000000, 0.55)) : (dark ? #938F99 : #79747E);
-    out property <color> outline-variant: use-monet ? (dark ? monet-primary-seed.mix(#000000, 0.45) : monet-primary-seed.mix(#FFFFFF, 0.35)) : (dark ? #49454F : #CAC4D0);
-    out property <color> inverse-surface: use-monet ? (dark ? monet-primary-seed.mix(#FFFFFF, 0.10) : monet-primary-seed.mix(#000000, 0.20)) : (dark ? #E6E0E9 : #322F35);
-    out property <color> inverse-on-surface: use-monet ? (dark ? monet-primary-seed.mix(#000000, 0.15) : monet-primary-seed.mix(#FFFFFF, 0.08)) : (dark ? #322F35 : #F5EFF7);
+    in-out property <color> primary-dark: #D0BCFF;
+    in-out property <color> on-primary-dark: #381E72;
+    in-out property <color> primary-container-dark: #4F378B;
+    in-out property <color> on-primary-container-dark: #EADDFF;
+    in-out property <color> secondary-container-dark: #4A4458;
+    in-out property <color> on-secondary-container-dark: #E8DEF8;
+    in-out property <color> surface-dark: #141218;
+    in-out property <color> on-surface-dark: #E6E0E9;
+    in-out property <color> on-surface-variant-dark: #CAC4D0;
+    in-out property <color> surface-low-dark: #1D1B20;
+    in-out property <color> surface-container-dark: #211F26;
+    in-out property <color> surface-high-dark: #2B2930;
+    in-out property <color> outline-dark: #938F99;
+    in-out property <color> outline-variant-dark: #49454F;
+    in-out property <color> inverse-surface-dark: #E6E0E9;
+    in-out property <color> inverse-on-surface-dark: #322F35;
+
+    out property <color> primary: dark ? primary-dark : primary-light;
+    out property <color> on-primary: dark ? on-primary-dark : on-primary-light;
+    out property <color> primary-container: dark ? primary-container-dark : primary-container-light;
+    out property <color> on-primary-container: dark ? on-primary-container-dark : on-primary-container-light;
+    out property <color> secondary-container: dark ? secondary-container-dark : secondary-container-light;
+    out property <color> on-secondary-container: dark ? on-secondary-container-dark : on-secondary-container-light;
+    out property <color> surface: dark ? surface-dark : surface-light;
+    out property <color> on-surface: dark ? on-surface-dark : on-surface-light;
+    out property <color> on-surface-variant: dark ? on-surface-variant-dark : on-surface-variant-light;
+    out property <color> surface-low: dark ? surface-low-dark : surface-low-light;
+    out property <color> surface-container: dark ? surface-container-dark : surface-container-light;
+    out property <color> surface-high: dark ? surface-high-dark : surface-high-light;
+    out property <color> outline: dark ? outline-dark : outline-light;
+    out property <color> outline-variant: dark ? outline-variant-dark : outline-variant-light;
+    out property <color> inverse-surface: dark ? inverse-surface-dark : inverse-surface-light;
+    out property <color> inverse-on-surface: dark ? inverse-on-surface-dark : inverse-on-surface-light;
 }
 
 // Icon assets extracted from the Penpot v2 build (24dp Material glyphs).
