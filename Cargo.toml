@@ -1,0 +1,49 @@
+[package]
+name = "idea-machine"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+
+[dependencies]
+slint = { version = "~1.19.1", features = ["backend-android-activity-06"] }
+ureq = { version = "2", features = ["tls", "json"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+# Backend (InnerTube/YouTube) is desktop-first for now; its JS dependency
+# (rquickjs) ships no Android bindings, so exclude it from Android builds.
+[target.'cfg(not(target_os = "android"))'.dependencies]
+innertube-rs = "0.14.1"
+
+[target.'cfg(target_os = "android")'.dependencies]
+jni = "0.21"
+
+[build-dependencies]
+slint-build = "~1.19.1"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[package.metadata.android]
+package = "com.ideabox.app"
+build_targets = ["aarch64-linux-android"]
+
+[package.metadata.android.application]
+label = "IdeaBox"
+theme = "@android:style/Theme.DeviceDefault.NoActionBar"
+
+[[package.metadata.android.application.activity]]
+name = "android.app.NativeActivity"
+config_changes = "orientation|keyboardHidden|screenSize|keyboard"
+window_soft_input_mode = "adjustResize"
+
+[[package.metadata.android.application.activity.meta_data]]
+name = "android.app.lib_name"
+value = "idea_machine"
+
+[[package.metadata.android.application.activity.intent_filter]]
+actions = ["android.intent.action.MAIN"]
+categories = ["android.intent.category.LAUNCHER"]
+
+[[package.metadata.android.uses_permission]]
+name = "android.permission.INTERNET"

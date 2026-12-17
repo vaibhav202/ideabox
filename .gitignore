@@ -1,0 +1,8 @@
+/target
+.wrangler/
+.dev.vars
+.env
+.opencode/
+.agents/
+opencode.json
+skills-lock.json

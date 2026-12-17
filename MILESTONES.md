@@ -1,0 +1,335 @@
+# Project milestones
+
+This file is an append-only set of dated project snapshots. Add a new milestone section for each meaningful checkpoint; preserve earlier entries so later decisions can be compared against what was actually tested.
+
+## 2026-12-16 — M1: Technical baseline verified
+
+### Scope
+
+Establish and test the Rust + Slint Material 3 desktop/Android toolchain before UI implementation. This snapshot records tooling and build validation only; the app's UI, architecture, and feature behavior are not implemented yet.
+
+### Project configuration
+
+- Rust edition: 2024.
+- Project MSRV: Rust 1.95, required by the tested Slint 1.19 line.
+- Pinned development toolchain: Rust 1.100.1 (`rust-toolchain.toml`).
+- Slint dependency: `~1.19.1`, with `backend-android-activity-06` enabled.
+- Tested Material component bundle: 1.1.0; it is a separate Slint component library, not a Cargo dependency. Vendor it when UI integration starts.
+- Android Rust target: `aarch64-linux-android`.
+
+### Validated environment
+
+- Host: Debian GNU/Linux 13 (Trixie), x86_64, Wayland session.
+- Linux build packages installed: `pkg-config`, Fontconfig development files, and Slint's X11 development/runtime packages.
+- Android SDK: `~/Android/Sdk`.
+- Android platform: 36.1; Build Tools: 36.1.0; CMake: 3.31.6; command-line tools: 24.0.0; Platform Tools: 37.0.3.
+- Android NDK: 30.0.16248370.
+- JDK: OpenJDK 21.0.13.1.
+- Android packager: `cargo-apk2` 1.6.0.
+- Connected test device: ARM64 Android 17 (API 37).
+
+### Checks performed
+
+1. The initial application `cargo check --locked` and `cargo build --locked` passed before adding Slint. The `innertube-rs` dependency compiled but was not yet called from application code.
+2. After adding the pinned Slint runtime dependency, project `cargo check` passed with Slint resolved to 1.19.1. The unused-dependency warnings are expected at this skeleton stage because application code does not call either dependency yet. `cargo fmt --all -- --check` passed.
+3. The official Slint Material Rust template was tested in a scratch directory, not in this project. Slint 1.19.1 / Material 1.1.0 passed desktop `cargo check` and `cargo build`.
+4. The template passed `cargo check --target aarch64-linux-android --lib` with Android SDK/NDK/JDK environment variables set.
+5. A debug APK was built with `cargo apk2 build --target aarch64-linux-android --lib`, installed on the connected phone, and launched. Android layout inspection showed the test window titled “My Application”.
+6. The configured project passed both `cargo check` and `cargo build --locked` with Rust 1.100.1 and Slint 1.19.1 resolved in `Cargo.lock`. The only warnings are the expected unused dependencies while the application remains a skeleton.
+
+### Operational notes and known limits
+
+- `/tmp` is a 7.7 GB tmpfs. An initial Android package build exhausted it while unpacking Slint's prebuilt Skia archive. The retry succeeded after moving the scratch Cargo target directory to `~/.cache/opencode`; keep large build targets off `/tmp`.
+- Slint/Skia's Android build expects `ANDROID_NDK` as well as `ANDROID_NDK_ROOT`. The validated values pointed both variables to `~/Android/Sdk/ndk/30.0.16248370`.
+- The current project remains a small Rust skeleton. It does not yet include a Slint `.slint` UI, `build.rs`, Android `cdylib` entry point, `cargo-apk2` manifest metadata, or the Material component source bundle. These belong to implementation after the architecture and Penpot stages.
+- The InnerTube dependency is present, but its API/policy risk remains a separate architecture decision; this baseline does not validate any live YouTube request.
+
+## 2026-12-16 — M2: First app slice from the Penpot foundation
+
+### Scope
+
+Build the first runnable Slint application using the Penpot mock screens as the UI/UX foundation. The mocks were first brought to the v2 structure (MD3 top app bars with navigation icon buttons, bottom navigation bar on phones, navigation rail on tablet/desktop, Library and History destination screens, light + dark variants of every screen).
+
+### Mock fixes applied
+
+- Floating "Song or film" label: the label rendered behind the text field border (absolute flex child at z-index 0), so the border struck through the text. Fixed by reparenting the label into the field group as a raised overlay with the container-matched fill.
+- Top app bar title alignment: Library/History titleLarge sat at x=4 while body titleSmall headings sat at x=16 (Create already aligned at 16). Set those bars' left padding to 16dp so titleLarge and titleSmall share the same vertical guide.
+
+### Implemented
+
+- `ui/theme.slint`: Tonal Spot semantic color tokens with light/dark selection (`Theme.dark`), plus an `Icons` global over 12 SVG assets in `ui/assets/` extracted from the v2 Penpot build paths.
+- `ui/components.slint`: MD3 components at mock geometry — icon buttons (48dp), filled/tonal/outlined buttons (40dp default, 56dp for Generate; 24dp horizontal padding, full radius), filter chips, tag chips, segmented Song/Film button, radio indicator, media artwork (gradient + planet/crescent/orbit via rounded rectangles), topic summary card, outlined text field with floating-label notch, title option cards, list items, saved cards, panel card, top app bar (16dp title inset without back button; 56dp after the back button), primary tabs (48dp row, 64x3dp indicator), navigation bar (80dp), navigation rail (80dp + FAB), snackbar.
+- `ui/app.slint`: adaptive `AppWindow`. Compact (<600dp): Create form (artwork, segmented control, outlined field, Video angle chips, Generate, recent topics), Results (topic summary, Titles/Description/Tags tabs, selectable title cards, Regenerate / Copy all, snackbar feedback), Library, History, bottom navigation bar. Expanded (>=600dp): navigation rail + Create pane (360dp) + Results pane + YouTube preview pane at >=840dp. Theme toggle on the Create top bar (compact) and at the rail foot (expanded).
+- `src/main.rs`: template package generator (three titles with character counts, description, hashtags; Regenerate rotates the template variant) wired through `generate` and `copy-text` callbacks. `build.rs` compiles the UI with `slint-build` (added as a build dependency).
+
+### Verified
+
+- Penpot mocks re-exported and measured after the fixes (label notch, 16dp title guide, dark variants).
+- `cargo build` passes with the pinned Rust 1.100.1 toolchain. Note: `/usr/bin` cargo/rustc 1.85 shadows the rustup toolchain on this host; prepend `~/.rustup/toolchains/1.100.1-x86_64-unknown-linux-gnu/bin` to `PATH` (or use `~/.cargo/bin/cargo`). The only warning is the expected unused `innertube-rs` dependency.
+- Smoke run: the built binary opens the window and runs the event loop without panicking.
+
+### Known limits / next steps
+
+- Clipboard is stubbed: copy actions show the mock snackbar but do not yet write to the OS clipboard.
+- Generation is template-based from the entered topic; `innertube-rs` is not called yet (real topic search/understanding and richer generation are next).
+- Text field has no focused-border accent yet; hashtag chips use explicit rows because Slint 1.19 has no flow layout.
+- Desktop-first entry point only; Android activity entry wiring remains to be added.
+
+## 2026-12-16 — M2.1: Layout fixes from first app screenshots
+
+### Issues found (user screenshots, desktop expanded layout)
+
+1. Navigation rail destinations spread over the full height with large gaps.
+2. Icons beside text pinned to top=0 instead of vertically centered with the text.
+3. YouTube preview content vertically centered in its pane instead of directly under the "YouTube preview" header.
+4. Library/History list items pooled at the bottom (History sections split apart) instead of sitting under their titleSmall headings.
+
+### Root cause
+
+Fixed-size layout items in Slint rows are top-aligned on the cross axis, and stretchy layout children absorb free space in stretched containers (ScrollView viewports taller than their content, rail column). Concretely: `IconGlyph`/`IconButton`/`RadioIndicator` fixed their box height, so they sat at the row top; `NavDestination` rectangles stretched vertically in the rail column; `VerticalLayout` roots inside ScrollViews distributed/stretched their children instead of hugging the top.
+
+### Fixes
+
+- `IconGlyph`, `IconButton`, `RadioIndicator`: size to content (`horizontal-stretch: 0`) and center the fixed-size glyph/target inside a cross-axis-stretched box via centered inner layouts.
+- Card text blocks (`TopicSummaryCard`, `SavedCard`, `ListItemCard`): wrapped in a centered outer layout so headline+meta center against artwork/icons/buttons; preview avatar centered the same way.
+- `NavDestination`: `vertical-stretch: 0` (hug 52dp height); rail column and its FAB/theme-toggle rows set to hug/start. Rail items now pack directly under the FAB with only the theme toggle anchored at the foot.
+- `alignment: start` on all ScrollView content roots and feature layouts (`CreateForm`, `ResultsContent`, `LibraryContent`, `HistoryContent`, `PreviewPane`, compact/expanded scroll wrappers), so content hugs the top under its heading. Compact Library/History top padding aligned to the mock (0dp; heading directly under the app bar).
+
+### Verified
+
+- `cargo build` passes (only the expected unused `innertube-rs` warning).
+- Visual re-verification is pending user screenshots: a `slint-viewer` install was aborted after ~15 minutes (isolated from-scratch compile including the jemalloc C build, holding the cargo cache lock), and no `grim`/viewer is available in this environment. The fixes are build-verified and derived directly from the reported screenshots; final visual confirmation comes from follow-up screenshots of the rail, Library, History, and preview pane.
+
+## 2026-12-16 — M2.2: Icon centering (manual contexts), artwork headline, Outfit + expressive shapes
+
+### Issues found (user screenshots after M2.1)
+
+1. Navigation bar/rail icons (especially History) sat right-of-center in their indicator pills; the FAB `+` sat in the corner instead of centered.
+2. Edit/add icon-button glyphs (History top bar, topic summary edit) were off-center the same way.
+3. Media artwork headline ("Titles. Story. Reach." / preview topic) was clipped at the card's bottom edge.
+4. Overall look too bland; move toward MD3 Expressive, considering the Outfit typeface for headings.
+
+### Root cause
+
+The M2.1 centered `IconGlyph` (stretchy box + inner centering layouts) computes a doubled preferred size in manual-placement contexts (fixed rects in nav indicators, FAB, icon buttons), shifting the glyph ~half its size right/down. In layout rows the same structure worked (cross-axis stretch + centering). The artwork headline clipped because its text layout filled the artwork height starting at y = height-68 and ran past the clip edge.
+
+### Fixes
+
+- `IconGlyph` and `RadioIndicator` restored to exact fixed box sizes (correct in manual contexts); row call sites (buttons, filter chip, segmented segments, list-item leading icon, title-card radio) wrap them in `VerticalLayout { alignment: center }` so they center on the cross axis in rows.
+- Media artwork eyebrow/headline are now absolute-positioned from the card bottom (54dp/36dp), inside the clip at both 128dp and 189dp heights.
+- Outfit embedded at compile time via font imports in `ui/app.slint` (static 400/500/600/700 TTFs in `ui/assets/fonts/`, fetched from Google Fonts). Headings use Outfit (top app bar title 500, pane titles 500/600, section headings 500, card titles 500, artwork poster text 600); body/label/button text stays on the system sans (Roboto).
+- MD3 Expressive shape bumps: title option cards and panels 20dp corners (panel padding 20dp, title-card padding 16dp), topic summary/saved cards 20dp, list items 16dp, preview card 16dp, snackbar 12dp, filter chips 10dp. Buttons/segmented remain full-pill per mock.
+
+### Verified
+
+- `cargo build` and `cargo fmt` pass with the pinned toolchain; only the expected unused `innertube-rs` warning remains.
+- Embedded font payloads confirmed present in the binary; smoke run (4s) starts the window and event loop without panicking.
+- Screenshot confirmation of the above is pending the next user screenshot round (no viewer/grim available in this environment).
+
+## 2026-12-17 — M2.3: Renamed to IdeaBox, logo created
+
+### Naming decision
+
+Chosen name: **IdeaBox** (over IdeaTube).
+
+- IdeaBox matches the product metaphor — the app unpacks a topic into a ready-to-copy package (titles, description, hashtags) — and pairs directly with the logo (sparkles bursting from a box). It is platform-agnostic if the generator later targets more than YouTube, and more ownable/distinctive as a brand.
+- IdeaTube communicates "YouTube ideas" instantly, but implies YouTube affiliation (trademark risk), sounds like a channel/clone name, and locks positioning to one platform.
+- Caveat: live name-collision/trademark searches were unavailable in this environment (search API returned 402; DuckDuckGo served a bot challenge). Verify Play Store / domain / social-handle availability for "IdeaBox" before committing publicly.
+
+### Logo
+
+- Primary mark (`ui/assets/logo-mark.svg`): open package box (primary front, darker side, lighter top face, lavender tape stripe) with pink/lavender/purple sparkles bursting upward. Fixed brand colors that read on both light surface and dark surface.
+- App icon (`ui/assets/app-icon.svg`): same geometry recolored (white box on primary rounded tile) for the window/taskbar icon.
+- Penpot: new `Brand - IdeaBox Logo` board on Page 1 (light tile, dark tile, app-icon tile, lockup with "IdeaBox — YouTube ideas, unpacked."). Export-verified.
+
+### Applied
+
+- App: window title "IdeaBox" + window icon from `app-icon.svg`; compact Create top bar shows the mark beside the title; desktop Create pane header is a logo + wordmark lockup; YouTube preview avatar now shows the mark instead of "IM" initials.
+- Penpot mocks: all "Idea Machine" texts renamed to "IdeaBox" (4), preview avatars "IM" -> "IB" (4), Desktop boards renamed to `Desktop - IdeaBox` / `Desktop - IdeaBox / Dark`.
+- Cargo package/binary name intentionally unchanged (`idea-machine`) for now; renaming the crate is a follow-up if desired.
+
+### Verified
+
+- `cargo build` passes (only the expected unused `innertube-rs` warning); 4s smoke run starts without panicking.
+- Logo board export inspected: mark is legible on light and dark tiles, sparkles read as bursting from the box, app-icon tile version is balanced.
+
+## 2026-12-17 — M2.3.1: Logo revised to open-top box with side flaps
+
+Per feedback, the first mark (front tape stripe) read as a gift box. Revised geometry: front-facing box opened from the top with both covers flapped outward to the sides, a dark interior band at the opening, and sparkles bursting upward from it. The box face and app-icon face use subtle linear gradients (light lavender-purple to primary). Same file locations (`ui/assets/logo-mark.svg`, `ui/assets/app-icon.svg`) and Penpot brand board rebuilt + export-verified: the mark reads clearly at lockup size on light and dark tiles, and the app-icon tile version is balanced. No code wiring changes were needed.
+
+## 2026-12-17 — M3: Android build (debug APK) verified on device
+
+### Scope
+
+Produce an installable Android build of the current app before starting backend work, and verify it on the USB-connected phone using the `android` CLI.
+
+### Changes
+
+- Split host logic into `src/lib.rs` (shared `setup_window`, package generator, desktop `run_desktop`, and the Android `android_main` entry via `slint::android::init` + `run_event_loop_until_quit`); `src/main.rs` is now a thin desktop entry.
+- Cargo: `[lib] crate-type = ["cdylib", "rlib"]`; `cargo-apk2` metadata (`com.ideabox.app`, `aarch64-linux-android`, NativeActivity with `android.app.lib_name = idea_machine`, MAIN/LAUNCHER intent, fullscreen no-action-bar theme, label "IdeaBox").
+- `innertube-rs` moved under `[target.'cfg(not(target_os = "android"))'.dependencies]`: its `rquickjs` dependency ships no `aarch64-linux-android` bindings and nothing calls it yet; backend remains desktop-first.
+- Theme toggle glyphs replaced: the ☀/☾ text characters rendered as tofu on Android, so proper `moon.svg` (crescent path) and `sun.svg` (circle + rotated rays) assets were added and both toggles (top app bar, rail foot) now use `IconButton` with them. The unused `TextIconButton` component was removed.
+
+### Verified
+
+- `cargo apk2 build --lib --target aarch64-linux-android` (debug) succeeds with SDK 36.1 / build-tools 36.1.0 / NDK 30.0.16248370 / JDK 21, producing a signed `target/debug/apk/idea-machine.apk` (arm64-v8a native lib). The only warning is the known unused `innertube-rs` on desktop.
+- Installed and launched on the connected phone via `android run`; cold launch renders the compact Create screen correctly (logo lockup, artwork headline, segmented control, outlined field with floating label, chips, Generate button, recent topics, centered nav icons) — see `screenshots/android-create3.png`.
+- Library and History compact screens verified on device from captures (cards/sections packed under headings, centered icons, correct active destinations).
+- Note: an in-place reinstall while the app was running left a black surface until force-stop + cold relaunch; clean launches render correctly. No crash appeared in logcat.
+
+### Known limits / next steps
+
+- No launcher-icon PNGs yet (no SVG rasterizer available in this environment); the APK installs with the default icon. The in-app/window icon already uses `app-icon.svg`.
+- Debug-signed APK only; release signing config comes later.
+- Backend (InnerTube) excluded from Android builds until the rquickjs Android-bindings issue is resolved or the dependency is replaced.
+
+## 2026-12-17 — M3.1: Consistent fonts, status bar, system scheme + Monet dynamic color
+
+### Issues addressed
+
+1. Inconsistent fonts: body/label text relied on the unembedded system Roboto, so each platform substituted its own sans.
+2. Android immersive/fullscreen: the status bar was hidden and content drew under it.
+3. Android theming was static; the app should follow system light/dark and Material You (Monet) colors from the wallpaper.
+
+### Changes
+
+- Fonts: embedded Roboto 400/500 statics (`ui/assets/fonts/`) via compile-time `.slint` imports next to Outfit, so the M3 body face is identical on desktop and Android. Headings remain Outfit; body/labels/buttons are embedded Roboto everywhere.
+- Scheme: `Theme.preference` (system | light | dark, default system) resolves `dark` from `Palette.color-scheme`; the toggle cycles system -> light -> dark -> system.
+- Status bar: manifest theme changed from `Theme.DeviceDefault.NoActionBar.Fullscreen` to `...NoActionBar` (no longer immersive). Slint's automatic safe-area inset was not applied by this backend/theme combination (content drew under the translucent status bar), so the status-bar height is read at startup via JNI (`status_bar_height` dimen / density) into `AppWindow.top-inset`, applied as top padding on the main column. Desktop is unaffected (inset 0).
+- Monet (Android): wallpaper seed colors are fetched at startup over JNI from the framework's generated `system_accent{1,2,3}_500` color resources (packed ints via `Resources.getColor`), then all tonal roles are derived from the seeds in `theme.slint` (`use-monet` + `Color.mix` towards black/white per scheme), so light/dark toggling re-derives correctly. Any JNI failure falls back to the static Tonal Spot palette. Seeds are read once at startup; changing wallpaper requires an app restart to re-seed.
+- Crash fix found during verification: a failed `Color.red()` JNI call (instance component methods throw on this device) left a Java exception pending, and the next JNI call (`FindClass` in the inset fetch) aborted via CheckJNI with SIGABRT. All JNI helpers now clear pending exceptions on failure paths and on entry. The WallpaperColors/`Color` instance-method chain was replaced by the resource-int route above, which avoids those calls entirely.
+
+### Verified
+
+- Desktop `cargo build` passes; Android debug APK rebuilds, installs, and cold-launches without crashing (process alive, clean logcat apart from the one-line seeds diagnostic).
+- On-device screenshots (`screenshots/android-monet9.png`, `android-monet-final.png`): status bar visible with content below it; system dark scheme followed; UI tinted from the current (brown) wallpaper seeds with readable contrast; sun/moon toggle renders as proper SVG icons; Roboto body text consistent.
+- Remaining stage-level JNI debug prints were removed; a single startup `ideabox monet seeds:` log line remains in logcat.
+
+## 2026-12-17 — M3.2: Roboto Flex throughout (expanded headings) + transitions
+
+### Typography: Outfit -> Roboto Flex
+
+- Removed Outfit entirely. The app now uses Roboto Flex everywhere: body/labels at normal width (`wdth=100` instances, weights 400/500) via the window default family, headings/display text at expanded width (`wdth=125` instances, weights 500/600) as the separate "Roboto Flex Expanded" family.
+- Slint 1.19 has no `font-stretch` property, so width is baked in at build time: the full variable font (google/fonts `RobotoFlex[GRAD,opsz,slnt,wdth,wght].ttf`, fetched via the GitHub raw URL) is instanced with fontTools (`wdth` pinned 100/125, `wght` pinned per file, `opsz` 14 for body / 14-24 for display, `GRAD`/`slnt` 0), subsetting skipped (fontTools subsetter crashes on this font's variation data), expanded instances renamed to their own family. Instances live in `ui/assets/fonts/roboto-flex-{400,500}.ttf` and `roboto-flex-expanded-{500,600}.ttf`, embedded via `.slint` font imports like before. The earlier Google-served static files and Outfit files were deleted.
+
+### Motion
+
+- Enter fades: every screen body and tab panel starts at opacity 0 and animates to 1 (240ms ease-out) via an `init`-triggered property change (`animate opacity` on the container element). Slint 1.19 has no translation transform for layout roots (only rotation/scale), so the planned 8-10dp rise was dropped; the snackbar (manually positioned) animates `y` instead and slides/fades both in and out (always mounted, opacity/y bound to visibility with 200ms transitions).
+- Sliding tab indicator: the primary-tabs 64x3dp indicator is now a single absolutely-positioned element whose `x` is bound to the selected tab and animated (300ms ease-in-out); tab label colors animate 180ms.
+- State/color transitions (180-250ms `animate background`/`border-color`/`opacity`): buttons (including press overlay), filter chips, segmented segments, navigation indicators, cards/panels, top/navigation bars, snackbar, and the text-field border — so selection changes and light/dark/Monet scheme switches morph instead of snapping. Icon buttons already animated their hover/press background.
+
+### Verified
+
+- Desktop `cargo build` passes with no new warnings (only the expected unused `innertube-rs`).
+- Android debug APK rebuilds/reinstalls and cold-launches cleanly on the connected phone (process alive, no crashes); on-device screenshot confirms Roboto Flex throughout (expanded headings, normal-width body), intact Monet tint/status bar, and that fade-in screens render fully (not blank).
+
+## 2026-12-17 — M3.3: Dynamic tab indicator width (last UI fix)
+
+The primary-tabs active indicator was a fixed 64dp line inherited from the mock spec. It now tracks the active label's measured text width: tab cells are explicit `TabCell` components exposing `label-width` (the label Text's preferred width), and the sliding indicator binds its width to the active cell's label width (animating both `x` and `width` over 300ms ease-in-out, so it grows/shrinks between "Titles"/"Tags" and "Description" while sliding). Verified on device: settled captures show the indicator spanning exactly the "Titles" label width; the generate -> results flow (recent topic -> Generate) works end-to-end on the phone. UI is considered complete; next milestone is backend work (real generation, clipboard, InnerTube).
+
+## 2026-12-17 — M3.3.1: Tab indicator position/width animation sync
+
+Follow-up to M3.3 from user testing: the edge-tab indicators settled slightly off-center, and during transitions the width changed visibly before the slide. Cause: the indicator's `x` binding referenced its own animated `width` (`(cell - self.width) / 2`), so the slide target moved while the width animation ran — the position chased the width change and could settle off by half the width delta. Fix: compute `x` from the static per-tab label widths (same ternary as the width binding) instead of `self.width`, so position and width animations run in lockstep from the same start/duration/easing and settle exactly centered. Verified on device with settled captures for all three tabs (short indicator under "Titles"/"Tags", wide under "Description", centered in each case) plus a full generate -> results tap-through.
+
+## 2026-12-17 — M3.3.2: Tab indicator anchored to laid-out label geometry
+
+User testing of M3.3.1 still showed slight edge-tab offsets. Root cause: indicator position/width were derived from formulas (`parent.width / 3`, `preferred-width`) rather than the label's actual laid-out geometry, so formula rounding/measurement differences showed up as center offsets at the edge tabs. Fix: `TabCell` now lays the label out at intrinsic size centered by layout wrappers and exposes its laid-out `x`/`width` (`label-x` = wrapper x + text x, `label-width` = text width); the sliding indicator anchors to `cell.x + cell.label-x` with width = active cell's `label-width`, so indicator and label share the exact same layout box by construction on every tab and density. Verified on device by pixel measurement of settled captures: indicator vs label-ink center offsets are +0.5px (Titles), +0.5px (Description), +1.0px (Tags) at density ~3.11 (<=0.3dp); widths exceed ink width by 3-7 device px (1-2dp total), which is the font's side-bearings included in the text advance width — the standard M3 measure.
+
+## 2026-12-17 — M4: Backend v1 — hosted open-weight generation via proxy (templates remain fallback)
+
+### Architecture
+
+Generation now goes through a small hosted proxy instead of calling a model API from the app (the API key must never ship in the APK):
+
+- Provider: Groq free tier hosting open-weight models (default `llama-3.1-8b-instant`; upgrade path is a one-line `GROQ_MODEL` change). Free-tier limits are per-model and modest (hundreds of requests/day order of magnitude; each generation is ~600 tokens) — sufficient for beta, and the response cache multiplies effective capacity. Cerebras was checked and deprioritized (no meaningful free tier; $5 promo credit behind a payment method). Gemini's free tier is larger but closed weights, so it was not chosen as primary.
+- Proxy: Cloudflare Worker (`backend/src/index.js`, plain JS + `wrangler.toml`): validates input, serves KV-cached responses per (type, angle, topic) for 7 days when KV is bound, per-IP rate limit (10/min best-effort), calls Groq chat-completions with `response_format: json_object`, sanitizes output (titles <=100 chars, exactly the returned set padded client-side, description <=2000 chars, hashtags filtered to `#CamelCase`), never exposes the key.
+- App client (`src/lib.rs`): `fetch_remote_package` (ureq + rustls/ring, serde JSON) against the compile-time `IDEABOX_BACKEND_URL` env var; generation runs on a background thread (`Arc<AtomicU32>` variant counter) and applies results via `invoke_from_event_loop`, so the UI stays responsive and shows a "Generating your package…" placeholder (`package-loading`) until the first package lands. Any remote failure (offline, 429, bad JSON, unset URL) transparently falls back to the existing template generator. Dependencies added: `ureq` (tls+json), `serde`, `serde_json` — all targets including Android (ring compiles under the NDK).
+
+### Verified
+
+- Desktop and Android (`cargo apk2`) builds pass with the new client stack.
+- On-device tap-through (recent topic -> Generate) with no backend URL configured exercises the threaded template-fallback path end-to-end: loading placeholder clears, results apply correctly (`screenshots/android-backend-results2.png`).
+- Worker code is delivered undeployed (needs the owner's Groq + Cloudflare accounts): `backend/README.md` has the exact steps — `wrangler secret put GROQ_API_KEY`, optional KV namespace, `wrangler deploy`, then rebuild the app with `IDEABOX_BACKEND_URL=https://ideabox-api.<account>.workers.dev`.
+
+## 2026-12-17 — M4.1: Worker deployed; GROQ_API_KEY secret pending
+
+User deployed the worker at https://ideabox-api.ideabox.workers.dev. Verified from this host (via explicit Cloudflare anycast IP resolution, since the sandbox resolver only returns AAAA records): `GET /` returns 200 `{"ok":true,"service":"ideabox-api"}`, but `POST /generate` returns 503 `{"error":"server_misconfigured"}` — the worker's missing-`GROQ_API_KEY` guard working as designed. App builds (Android installed, desktop rebuilt) now bake in `IDEABOX_BACKEND_URL` via `option_env!`; until the secret is set, generation falls back to templates. Next step is the owner's one-liner (`wrangler secret put GROQ_API_KEY` in `backend/`), after which POST /generate returns model output (KV cache still optional).
+
+## 2026-12-17 — M4.2: Live AI generation verified end-to-end
+
+### Fixes on the way to live
+
+- Model rotation: `llama-3.1-8b-instant` is Enterprise-only now and 404s on free keys. Worker default moved to `openai/gpt-oss-20b` (open weights, strict structured-output support) with a comma-separated fallback chain in code (`GROQ_MODEL`, e.g. adding `qwen/qwen3.8-27b` as a second quota).
+- Structured output: legacy `response_format: json_object` is rejected (400) by gpt-oss on Groq; the worker now uses strict `json_schema` (`video_package`, all fields required, `additionalProperties: false`) and `max_tokens` 1500 (reasoning models spend completion budget on reasoning), and passes upstream error detail through in 502 responses for diagnosis.
+- Android INTERNET permission added via cargo-apk2 metadata (`android.permission.INTERNET`). Without it the app's DNS lookups failed (`No address associated with hostname`); with it, requests reach the worker (one transient upstream 502 during burst testing also observed, after which the app correctly fell back to templates).
+
+### Verified live
+
+- `POST /generate` returns 200 model output (`source:"ai"`, `model:"openai/gpt-oss-20b"`) for both film/explainer and song/explainer payloads.
+- On-device: fresh install with baked-in backend URL, recent-topic tap -> Generate/Regenerate returns AI titles distinct from templates (e.g. "What is yellow about? A deep dive into Coldplay's classic") — full app -> worker -> Groq path confirmed (`screenshots/android-ai-live3.png`).
+- Desktop binary rebuilt with `IDEABOX_BACKEND_URL` baked in (URL string present in the binary).
+- KV cache is still unbound/optional: every generation currently consumes free-tier quota (~100 requests/day/model on Groq free). Binding KV (`wrangler kv namespace create CACHE`) is the recommended next step before wider testing.
+
+## 2026-12-17 — M4.4: Product pass — multiple sets, abstracted errors, illustration with a role
+
+### Why
+
+User testing found the app functional but flat: failures were silent (template substitution with no explanation), each generation produced a single take-it-or-leave-it package, and the media illustration was decoration with no product role.
+
+### Changes
+
+- **Multiple sets per generation.** Remote and template generation now return up to 3 complete sets (each with 3 titles + description + hashtags). The worker asks the model for 3 genuinely different takes (curious / analytical / emotional) in one call (strict schema `sets[]`, `max_tokens` 3000, mood in prompt + cache key `gen:v2:...`). The Rust client stores all sets (`Arc<Mutex<Vec<Package>>>`), applies set 1, and a Set 1/2/3 pill switcher in the results swaps the current set via a `select-set` callback (also resetting the selected title). Template fallback generates the 3 template variants as the 3 sets. Until the worker is redeployed with the sets schema, the client correctly reports a hiccup and shows template sets.
+- **Abstracted errors.** Remote failures surface as plain-language snackbars instead of silent substitution: no connection -> "No connection — showing offline templates", provider busy/5xx -> "Generator is busy — showing offline templates", parse/other -> "Generator hiccup — showing offline templates" (unset backend URL stays silent, templates are primary there). Results also label their source in the summary meta ("Film • Explainer • AI" vs "• Templates").
+- **Illustration with a job.** The artwork is now a creative-direction control: tapping it on Create cycles three moods (Space mystery / Golden hour / Neon city) — gradient/planet/orbit palettes cross-animate (300ms), a pill labels the active mood, and the mood is sent to the backend prompt (and stored per package). On compact Results the topic summary becomes a full-width artwork hero (132dp, topic + meta overlaid, edit button floating top-right); on desktop the empty-results placeholder shows the artwork with "Made to be clicked" instead of bare text.
+
+### Verified
+
+- Desktop and Android builds pass; Android on-device captures confirm: mood cycling with pill + palette changes (Space mystery -> Golden hour -> Neon city), hero band with overlaid topic, Set 1/2/3 pills rendered with correct selected state, template-set fallback with the hiccup snackbar visible, and source-labeled meta. AI sets themselves activate after the worker redeploy (one `wrangler deploy`).
+
+## 2026-12-17 — M4.3: First-generate reliability (remote fetch retries)
+
+User testing: the first Generate after launch fell back to templates (after the loading placeholder), and only tapping Regenerate produced AI content. Diagnosis from device logcat: the first request failed transiently (upstream 502 during a burst window; cold-start DNS/TLS can contribute similarly), and the single-attempt client immediately substituted templates. Fix: `fetch_remote_package` now retries up to 3 attempts with short backoff (0.8s, 2s) and a 12s per-attempt timeout, logging each failed attempt; templates remain the final fallback only after all attempts fail. Verified on device: cold launch -> first Generate returns AI titles directly (one logged 502 on attempt 1, success on retry) with no Regenerate tap needed.
+
+## 2026-12-17 — M4.5: Tone-package redesign — results as a vertical tone list (no tabs)
+
+### Why
+
+User direction: replace the tabs + set-pills results model with a single vertical list of tone packages (Creative / Formal / Expressive / Curious / Analytical). Each item is a self-contained package: tone tagline chip, title, full description, hashtags, and per-card copy actions. Selection still drives the desktop preview pane and Copy-all.
+
+### Changes
+
+- **Worker** (`backend/src/index.js`, in repo, not yet redeployed): schema `sets[]` items are now `{tone (enum of the five), title, description, hashtags}`; cache key bumped to `gen:v3:...:mood:...`; `max_tokens` 3000. One model call still returns the whole list.
+- **Client** (`src/lib.rs`): `Package` is now `tone` + single `title`; `generate_tone_packages()` returns the five template tones offline; `try_fetch_remote_package` parses the new `sets[]` shape **and** the legacy single-package shape (its 3 titles become the Creative/Formal/Expressive packages sharing one description/hashtags), so AI tone packages render immediately against the currently deployed worker. Results are pushed to Slint as a `[PackageRow]` model (`packages` + `selected-package`), and tapping a card fires `select-set` to re-apply that package.
+- **UI** (`ui/app.slint`, `ui/components.slint`): `ResultsContent` drops tabs, panels, and set pills for a scrolling `ListView` of `PackageCard`s (tone chip, title, description, hashtags, Copy title / Copy package, selected = secondary-container). Desktop preview pane and `package-text()` rewired to the single `pkg-title` property (renamed from `title` to avoid colliding with `Window.title`).
+
+### Layout lessons (Slint 1.19)
+
+- `alignment: start` on the `ResultsContent` root starved the internal scroll/list area: with start alignment the layout packs children at preferred height, and a `ListView`'s preferred height is effectively unset, so the list collapsed to a thin strip and the cards vanished. Removing it and giving `ResultsContent`/`ListView` `vertical-stretch: 1` lets the viewport claim the remaining height and scroll internally.
+- A 12px spacer `Rectangle` ended up nested **inside** `PackageCard` (transparent, so invisible, but it provided no gap between cards). Moved into the delegate layout as a sibling.
+
+### Verified / pending
+
+- Desktop and Android builds pass; the tone list was verified on device before the final spacer fix: hero band, Creative/Formal/Expressive cards in a scrolling list with clean clipping above the Regenerate/Copy-all row, selection highlight on tap, per-card copy buttons (`screenshots/android-tones-verify1.png`, `android-tones-verify2.png`, annotated bounds in `android-tones-check.png`). Cards temporarily share one description/hashtags because the deployed worker still returns the legacy shape.
+- **Pending owner action:** redeploy the worker (`cd backend && npx wrangler deploy`) to activate true per-tone AI packages (5 distinct descriptions). The final spacer-gap build is installed and launching cleanly; its visual gap check is pending (phone was on its lock/charging screen during the capture attempt).
+
+## 2026-12-17 — M4.6: Worker redeployed (5-tone AI live); Penpot Page 1 synced to tone list
+
+### Worker
+
+Owner redeployed the worker. Verified live from host: `POST /generate` -> HTTP 200 with `sets[]` containing all five tones (Creative/Formal/Expressive/Curious/Analytical), each with distinct title, description, and hashtags, `source:"ai"`, `model:"openai/gpt-oss-20b"`; the `space mystery` mood visibly shaped the copy (cosmic framing throughout). The app's native `sets[]` path is now active (legacy-shape compat remains as a safety net). One transient upstream error was observed on the first probe call; the retry succeeded.
+
+### Penpot sync (Page 1, v2 page untouched)
+
+Rebuilt the results areas of all six results boards to the tone-list design, verified by PNG export of each board:
+
+- **Phone - Generated results (light + dark):** topic summary replaced by the 132dp hero band (artwork clone with its baked-in texts stripped, overlaid eyebrow/headline, floating edit circle top-right); Primary tabs, Title ideas, and Spacer removed; scrolling `Tone list` (clipped flex column) inserted above the pinned Regenerate/Copy-all actions.
+- **Desktop - IdeaBox (light + dark):** Results pane keeps its header; tabs and title panels replaced by the tone list filling the pane. Preview pane untouched.
+- **Tablet / Results (light + dark):** same Results-pane treatment; the pane's redundant Topic summary removed (summaries are compact-only in the app).
+
+Cards mirror the app's `PackageCard`: tone chip (primary-container pill), title, full description, hashtags, outlined Copy title / Copy package buttons with icons, first card selected (secondary-container). Mock content is the live AI output for "Yellow" (space mystery mood) captured from `POST /generate`, so design and backend match exactly.
+
+### Notes
+
+- Penpot's font catalog exposes Roboto Flex at weight 400 only, so mock text uses Roboto (400/500/600) — consistent with the existing mock labels. The app's build-time Roboto Flex + Expanded instancing is unchanged.
+- Removed the now-obsolete tab-era boards from Page 1 (`Phone / 3 Description`, `Phone / 4 Tags`, and their dark variants); recoverable via Penpot version history. Also removed stray orphan shapes left by failed build attempts.
+- Penpot MCP operational notes: pass `sessionId` explicitly (default routing silently runs against an empty context when no single session is selected); keep `execute_code` calls short — `design.penpot.app` intermittently returns Cloudflare 504s on long calls (e.g. waiting 60s for layout). Changes persist through gateway timeouts; verify by read-back or export instead of long waits. Text wrapping in flex requires `growType: 'auto-height'` (default auto-width overflows single-line).
