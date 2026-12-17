@@ -1110,7 +1110,8 @@ fn setup_window() -> AppWindow {
                 true,
             );
             let mut media_ready = true;
-            let mut done = 0usize;
+            let mut audio_done = 0usize;
+            let mut image_done = 0usize;
             for (i, sc) in scenes.iter().enumerate() {
                 let status = format!("Creating scene {} of {total}: voice + illustration…", i + 1);
                 report(status, data.clone(), true);
@@ -1118,6 +1119,7 @@ fn setup_window() -> AppWindow {
                     Ok(bytes) => {
                         save_media(&project.id, &format!("scene-{i}.mp3"), &bytes);
                         data[i].has_audio = true;
+                        audio_done += 1;
                     }
                     Err(503) => {
                         media_ready = false;
@@ -1132,7 +1134,15 @@ fn setup_window() -> AppWindow {
                 ) {
                     Ok(bytes) => {
                         data[i].image_rgba = decode_rgba(&bytes);
-                        save_media(&project.id, &format!("scene-{i}.png"), &bytes);
+                        // Providers return JPEG or PNG; name the file by
+                        // magic bytes so later composition can sniff it.
+                        let ext = if bytes.starts_with(&[0xff, 0xd8]) {
+                            "jpg"
+                        } else {
+                            "png"
+                        };
+                        save_media(&project.id, &format!("scene-{i}.{ext}"), &bytes);
+                        image_done += 1;
                     }
                     Err(503) => {
                         media_ready = false;
@@ -1140,7 +1150,6 @@ fn setup_window() -> AppWindow {
                     }
                     Err(_) => {}
                 }
-                done += 1;
                 report(
                     format!("Scene {} of {total} ready…", i + 1),
                     data.clone(),
@@ -1149,10 +1158,10 @@ fn setup_window() -> AppWindow {
             }
             let final_status = if media_ready {
                 format!(
-                    "{done} of {total} scenes ready — voice and illustrations saved on this device"
+                    "Ready: {audio_done}/{total} voices, {image_done}/{total} illustrations saved on this device"
                 )
             } else {
-                "Script ready — voice & illustrations appear once the server media key is set"
+                "Script ready — voice & illustrations aren't available from the server right now"
                     .to_string()
             };
             report(final_status, data, false);
@@ -1796,7 +1805,19 @@ fn save_media(plan_id: &str, name: &str, bytes: &[u8]) {
 
 fn decode_rgba(bytes: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
     let img = image::load_from_memory(bytes).ok()?.to_rgba8();
-    Some((img.width(), img.height(), img.into_raw()))
+    // Storyboard cards are 3:2; center-crop other aspect ratios (the free
+    // illustration provider returns square frames) instead of distorting.
+    let (w, h) = (img.width(), img.height());
+    let cropped = if w.saturating_mul(2) > h.saturating_mul(3) && h > 0 {
+        let cw = h * 3 / 2;
+        image::imageops::crop_imm(&img, (w - cw) / 2, 0, cw, h).to_image()
+    } else if h.saturating_mul(3) > w.saturating_mul(2) && w > 0 {
+        let ch = w * 2 / 3;
+        image::imageops::crop_imm(&img, 0, (h - ch) / 2, w, ch).to_image()
+    } else {
+        img
+    };
+    Some((cropped.width(), cropped.height(), cropped.into_raw()))
 }
 
 /// Fetches the wallpaper's Monet seed colors (primary, secondary, tertiary)

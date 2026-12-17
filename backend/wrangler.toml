@@ -2,10 +2,12 @@ name = "ideabox-api"
 main = "src/index.js"
 compatibility_date = "2024-11-01"
 
-# Secrets (never commit values): GROQ_API_KEY, YOUTUBE_API_KEY, OPENAI_API_KEY.
+# Secrets (never commit values): GROQ_API_KEY, YOUTUBE_API_KEY.
 #   npx wrangler secret put GROQ_API_KEY
 #   npx wrangler secret put YOUTUBE_API_KEY
-#   npx wrangler secret put OPENAI_API_KEY   (enables /tts + /image)
+# /tts and /image run on free providers by default (Google Translate TTS,
+# Pollinations FLUX). Setting OPENAI_API_KEY switches both to OpenAI:
+#   npx wrangler secret put OPENAI_API_KEY
 # Optional model overrides (dashboard vars or secrets):
 #   OPENAI_TTS_MODEL   default gpt-4o-mini-tts
 #   OPENAI_IMAGE_MODEL default gpt-image-1
@@ -18,9 +20,13 @@ compatibility_date = "2024-11-01"
 [vars]
 GROQ_MODEL = "openai/gpt-oss-20b"
 
-# Optional response cache. Create with:
+# Workers AI (free daily allocation on this account, no API key): FLUX
+# schnell illustrations + Deepgram Aura speech for the media endpoints.
+[ai]
+binding = "AI"
+
+# Response cache (KV). Create with:
 #   npx wrangler kv namespace create CACHE
-# then uncomment and paste the printed id:
-# [[kv_namespaces]]
+[[kv_namespaces]]
 binding = "CACHE"
 id = "bc5e8a830ad5416c91c44918fee6cca7"

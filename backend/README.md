@@ -71,15 +71,16 @@ Response: `{ "scenes": [{ "narration": "…spoken line…", "caption": "…on-sc
 The Worker appends a fixed style suffix to every `imagePrompt` (flat vector
 explainer art, violet palette, no text in image) so frames share one look.
 
-`POST /tts` — `{ "text": "…", "voice": "alloy" }` → `audio/mpeg` bytes
-(OpenAI `gpt-4o-mini-tts` by default; override with `OPENAI_TTS_MODEL`).
+`POST /tts` — `{ "text": "…", "voice": "alloy" }` → `audio/mpeg` bytes.
+`POST /image` — `{ "prompt": "…" }` → image bytes (JPEG or PNG).
 
-`POST /image` — `{ "prompt": "…" }` → `image/png` bytes
-(OpenAI `gpt-image-1` by default; override with `OPENAI_IMAGE_MODEL`).
-
-Both media endpoints return `503 { "error": "media_not_configured" }` until
-the `OPENAI_API_KEY` secret is set (`npx wrangler secret put OPENAI_API_KEY`).
-The app still shows the full scene script in that state.
+No API key is required for either: by default they run on Cloudflare
+Workers AI on the same account (FLUX schnell for images, Deepgram Aura for
+speech, within the free daily allocation), falling back to Google
+Translate TTS (chunked at 180 chars) and Pollinations. Setting the
+`OPENAI_API_KEY` secret switches both to OpenAI (`gpt-4o-mini-tts` /
+`gpt-image-1`; override names with `OPENAI_TTS_MODEL` /
+`OPENAI_IMAGE_MODEL`).
 
 `GET /` returns a health check.
 

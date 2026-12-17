@@ -14,10 +14,14 @@
 //   -> { scenes: [{ narration, caption, imagePrompt }], source, model }
 //        Scene-by-scene script for a narrated explainer. imagePrompt is
 //        already style-locked server-side (flat vector, no text in image).
-// POST /tts     { text, voice? } -> audio/mpeg bytes (OpenAI speech)
-// POST /image   { prompt, size? } -> image/png bytes (OpenAI images)
-//        Both return 503 { error: "media_not_configured" } until the
-//        OPENAI_API_KEY worker secret is set.
+// POST /tts     { text, voice? } -> audio/mpeg bytes
+// POST /image   { prompt, size? } -> image bytes (JPEG from the free
+//        provider, PNG from OpenAI)
+//        No key needed by default: Cloudflare Workers AI on this account
+//        (FLUX schnell images, Deepgram Aura speech), with Google
+//        Translate TTS / Pollinations as fallbacks. When the
+//        OPENAI_API_KEY secret is set, both endpoints switch to OpenAI
+//        (gpt-4o-mini-tts / gpt-image-1) automatically.
 // GET / -> health check
 //
 // Keys live only in worker secrets (GROQ_API_KEY, YOUTUBE_API_KEY,
@@ -555,31 +559,93 @@ function binaryResponse(bytes, contentType) {
   });
 }
 
-function mediaNotConfigured() {
-  return json({ error: "media_not_configured" }, 503);
-}
-
 const TTS_VOICES = ["alloy", "ash", "ballad", "coral", "echo", "fable", "onyx", "nova", "sage", "shimmer"];
 
+// Splits text into <=max-char chunks on sentence boundaries (then word
+// boundaries), because the free Google TTS endpoint trims long queries.
+// Concatenated MP3 frames play back as one track.
+function chunkText(text, max = 180) {
+  const sentences = text.match(/[^.!?]+[.!?]*\s*/g) || [text];
+  const chunks = [];
+  let current = "";
+  const push = (piece) => {
+    if (current && current.length + piece.length > max) {
+      chunks.push(current.trim());
+      current = "";
+    }
+    if (piece.length > max) {
+      for (let i = 0; i < piece.length; i += max) {
+        if (current) chunks.push(current.trim());
+        chunks.push(piece.slice(i, i + max).trim());
+      }
+      return;
+    }
+    current += piece;
+  };
+  for (const s of sentences) push(s);
+  if (current.trim()) chunks.push(current.trim());
+  return chunks.filter(Boolean);
+}
+
 async function handleTts(env, body) {
-  if (!env.OPENAI_API_KEY) return mediaNotConfigured();
-  const text = String(body.text || "").trim().slice(0, 1500);
+  const text = String(body.text || "").trim().slice(0, 2000);
   if (!text) return json({ error: "text_required" }, 400);
-  const voice = TTS_VOICES.includes(body.voice) ? body.voice : "alloy";
-  const model = env.OPENAI_TTS_MODEL || "gpt-4o-mini-tts";
-  const upstream = await fetch("https://api.openai.com/v1/audio/speech", {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${env.OPENAI_API_KEY}`,
-    },
-    body: JSON.stringify({ model, voice, input: text, response_format: "mp3" }),
-  });
-  if (!upstream.ok) {
-    const detail = (await upstream.text()).slice(0, 300);
-    return json({ error: "tts_upstream", status: upstream.status, detail }, 502);
+
+  // Preferred path when a key exists: OpenAI neural voices.
+  if (env.OPENAI_API_KEY) {
+    const voice = TTS_VOICES.includes(body.voice) ? body.voice : "alloy";
+    const model = env.OPENAI_TTS_MODEL || "gpt-4o-mini-tts";
+    const upstream = await fetch("https://api.openai.com/v1/audio/speech", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${env.OPENAI_API_KEY}`,
+      },
+      body: JSON.stringify({ model, voice, input: text, response_format: "mp3" }),
+    });
+    if (!upstream.ok) {
+      const detail = (await upstream.text()).slice(0, 300);
+      return json({ error: "tts_upstream", status: upstream.status, detail }, 502);
+    }
+    return binaryResponse(await upstream.arrayBuffer(), "audio/mpeg");
   }
-  return binaryResponse(await upstream.arrayBuffer(), "audio/mpeg");
+
+  // Workers AI (no key; runs on this Cloudflare account): Deepgram Aura.
+  if (env.AI) {
+    try {
+      const bytes = await aiRunBytes(env, "@cf/deepgram/aura-1", { text });
+      if (bytes?.length) return binaryResponse(bytes, "audio/mpeg");
+    } catch {}
+  }
+
+  // Free path: Google Translate TTS, chunked. The voice parameter does not
+  // apply here (single default voice).
+  try {
+    const parts = [];
+    let total = 0;
+    for (const chunk of chunkText(text)) {
+      const url =
+        `https://translate.google.com/translate_tts?ie=UTF-8&client=tw-ob&tl=en&q=${encodeURIComponent(chunk)}`;
+      const upstream = await fetch(url, {
+        headers: { "User-Agent": "Mozilla/5.0 (X11; Linux x86_64)" },
+      });
+      if (!upstream.ok) {
+        return json({ error: "tts_upstream", status: upstream.status }, 502);
+      }
+      const buf = new Uint8Array(await upstream.arrayBuffer());
+      parts.push(buf);
+      total += buf.length;
+    }
+    const joined = new Uint8Array(total);
+    let offset = 0;
+    for (const part of parts) {
+      joined.set(part, offset);
+      offset += part.length;
+    }
+    return binaryResponse(joined, "audio/mpeg");
+  } catch {
+    return json({ error: "tts_upstream", status: 0 }, 502);
+  }
 }
 
 const IMAGE_SIZES = ["1536x1024", "1024x1024", "1024x1536"];
@@ -592,11 +658,84 @@ function base64ToBytes(b64) {
 }
 
 async function handleImage(env, body) {
-  if (!env.OPENAI_API_KEY) return mediaNotConfigured();
   let prompt = String(body.prompt || "").trim().slice(0, 1000);
   if (!prompt) return json({ error: "prompt_required" }, 400);
   if (!prompt.includes(IMAGE_STYLE_SUFFIX)) prompt += IMAGE_STYLE_SUFFIX;
   const size = IMAGE_SIZES.includes(body.size) ? body.size : "1536x1024";
+
+  // Preferred path when a key exists: OpenAI images.
+  if (env.OPENAI_API_KEY) {
+    return handleImageOpenAI(env, prompt, size);
+  }
+
+  // Workers AI (no key; runs on this Cloudflare account): FLUX schnell.
+  let lastAiError = "";
+  if (env.AI) {
+    try {
+      // This model rejects width/height inputs (schema error 5006); the
+      // prompt's "wide 16:9 composition" wording carries the aspect.
+      const bytes = await aiRunBytes(env, "@cf/black-forest-labs/flux-1-schnell", { prompt });
+      if (bytes?.length) {
+        const ct = bytes[0] === 0xff && bytes[1] === 0xd8 ? "image/jpeg" : "image/png";
+        return binaryResponse(bytes, ct);
+      }
+    } catch (e) {
+      lastAiError = String(e?.message || e).slice(0, 300);
+    }
+  }
+
+  // Free path: Pollinations FLUX image generation (no key). The seed is a
+  // stable hash of the prompt so retries of the same scene look the same.
+  // Note: Pollinations answers 402 for Cloudflare egress IPs, so this is a
+  // last resort only.
+  const [width, height] = size.split("x");
+  let seed = 0;
+  for (let i = 0; i < prompt.length; i++) seed = (seed * 31 + prompt.charCodeAt(i)) >>> 0;
+  const url =
+    `https://image.pollinations.ai/prompt/${encodeURIComponent(prompt)}` +
+    `?width=${width}&height=${height}&model=flux&nologo=true&seed=${seed % 100000}`;
+  let upstream;
+  try {
+    upstream = await fetch(url, {
+      headers: { "User-Agent": "Mozilla/5.0 (X11; Linux x86_64)" },
+    });
+  } catch {
+    return json({ error: "image_upstream", status: 0, detail: lastAiError }, 502);
+  }
+  if (!upstream.ok) {
+    return json({ error: "image_upstream", status: upstream.status, detail: lastAiError }, 502);
+  }
+  const contentType = upstream.headers.get("Content-Type") || "image/jpeg";
+  if (!contentType.startsWith("image/")) {
+    return json({ error: "image_upstream", status: 502, detail: lastAiError || contentType }, 502);
+  }
+  return binaryResponse(await upstream.arrayBuffer(), contentType);
+}
+
+// Workers AI image/speech models return a byte stream; normalize to bytes.
+async function aiRunBytes(env, model, inputs) {
+  const out = await env.AI.run(model, inputs);
+  if (!out) return null;
+  if (out instanceof ReadableStream) {
+    return new Uint8Array(await new Response(out).arrayBuffer());
+  }
+  if (out instanceof ArrayBuffer) return new Uint8Array(out);
+  if (ArrayBuffer.isView(out)) {
+    return new Uint8Array(out.buffer, out.byteOffset, out.byteLength);
+  }
+  if (typeof out === "object") {
+    // Some image models answer { image: "<base64>" } instead of a stream.
+    const candidate = out.image || out.audio || out.output?.image || out.output?.audio;
+    if (typeof candidate === "string" && candidate.length > 100) {
+      const b64 = candidate.startsWith("data:") ? candidate.split(",")[1] : candidate;
+      return base64ToBytes(b64.replace(/\s/g, ""));
+    }
+    throw new Error(`ai_run_shape:${Object.keys(out).join(",")}`);
+  }
+  return null;
+}
+
+async function handleImageOpenAI(env, prompt, size) {
   const model = env.OPENAI_IMAGE_MODEL || "gpt-image-1";
   const upstream = await fetch("https://api.openai.com/v1/images/generations", {
     method: "POST",
