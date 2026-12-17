@@ -69,7 +69,8 @@ export struct SuggestionRow {
     prompt: string,
 }
 
-// One-page-at-a-time topic carousel: topic + short prompt, arrows and dots.
+// MD3-style contained carousel: the current topic card with a peek of the
+// next one, swipeable, with a dot indicator.
 component TopicCarousel inherits VerticalLayout {
     in property <[SuggestionRow]> items;
     in property <int> index: 0;
@@ -77,30 +78,37 @@ component TopicCarousel inherits VerticalLayout {
     callback selected(int);
     callback use-topic(string);
 
-    spacing: 8px;
+    spacing: 12px;
 
     property <int> count: max(1, root.items.length);
     property <int> current: Math.mod(root.index, root.count);
+    property <length> press-x: 0;
+    property <length> last-x: 0;
+    property <bool> pressed: false;
+    property <bool> swiped: false;
 
-    HorizontalLayout {
-        spacing: 8px;
+    Rectangle {
+        height: 104px;
+        clip: true;
+        background: transparent;
 
-        IconButton {
-            icon: Icons.back;
-            clicked => {
-                root.selected(Math.mod(root.current - 1, root.count));
-            }
+        // Peek of the next item (MD3 multi-browse feel).
+        Rectangle {
+            x: parent.width - 18px;
+            width: 18px;
+            height: parent.height;
+            border-radius: 16px;
+            background: root.card-fill;
         }
 
         Rectangle {
-            horizontal-stretch: 1;
-            height: 104px;
+            width: parent.width - 30px;
+            height: parent.height;
             border-radius: 16px;
             background: root.card-fill;
-            clip: true;
 
             VerticalLayout {
-                padding: 14px;
+                padding: 16px;
                 spacing: 4px;
 
                 Text {
@@ -120,16 +128,35 @@ component TopicCarousel inherits VerticalLayout {
             }
 
             TouchArea {
-                clicked => {
-                    root.use-topic(root.items[root.current].topic);
+                pointer-event(event) => {
+                    if (event.kind == PointerEventKind.down) {
+                        if (event.button != PointerEventButton.left) {
+                            return;
+                        }
+                        root.press-x = self.mouse-x;
+                        root.last-x = self.mouse-x;
+                        root.pressed = true;
+                        root.swiped = false;
+                    } else if (event.kind == PointerEventKind.move && root.pressed) {
+                        root.last-x = self.mouse-x;
+                    } else if ((event.kind == PointerEventKind.up || event.kind == PointerEventKind.cancel) && root.pressed) {
+                        root.pressed = false;
+                        if (Math.abs(root.last-x - root.press-x) > 40px) {
+                            root.swiped = true;
+                            if (root.last-x < root.press-x) {
+                                root.selected(Math.mod(root.current + 1, root.count));
+                            } else {
+                                root.selected(Math.mod(root.current - 1, root.count));
+                            }
+                        }
+                    }
                 }
-            }
-        }
 
-        IconButton {
-            icon: Icons.forward;
-            clicked => {
-                root.selected(Math.mod(root.current + 1, root.count));
+                clicked => {
+                    if (!root.swiped) {
+                        root.use-topic(root.items[root.current].topic);
+                    }
+                }
             }
         }
     }
@@ -152,8 +179,6 @@ component TopicCarousel inherits VerticalLayout {
         }
     }
 }
-
-// --- Feature forms ---------------------------------------------------------
 
 // Multiline text field that grows with its content. The built-in TextInput
 // (single-line: false) reports a content-based preferred height, so the

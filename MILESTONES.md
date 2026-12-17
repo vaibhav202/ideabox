@@ -431,3 +431,7 @@ User feedback: the app felt like too many decisions for someone who just wants Y
 ## 2026-12-18 — M5.14: MD3 icon buttons in the topic carousel
 
 - Replaced the text chevrons with MD3 icon buttons (48 dp round targets, 24 dp glyphs). Added a mirrored `forward.svg` and the matching `Icons.forward` theme entry. The carousel card itself is a contained-style MD3 item with the dots below.
+
+## 2026-12-18 — M5.15: Swipeable MD3 carousel
+
+- Followed the MD3 carousel anatomy more closely: the item card is clipped with a peek of the next item (multi-browse feel), horizontal swipe advances/rewinds (pointer events with press/move/up/cancel tracking so a scroll gesture that cancels the touch still counts), and the dot indicator stays for jumping. Dropped the arrow buttons since MD3 carousels don't use them.
