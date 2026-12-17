@@ -1342,11 +1342,11 @@ fn library_selection() -> &'static std::sync::Mutex<Vec<String>> {
     SELECTION.get_or_init(|| std::sync::Mutex::new(Vec::new()))
 }
 
-/// First-pass taste ranking for the home "Try a topic" rotation: topics you
+/// First-pass taste ranking for the home "Try a topic" carousel: topics you
 /// made recently score highest, repeats add weight, and static starters fill
-/// in until there is enough history.
-fn build_suggestions(projects: &[Project]) -> Vec<SharedString> {
-    let mut scored: Vec<(String, f64)> = Vec::new();
+/// in until there is enough history. Each entry keeps a short prompt.
+fn build_suggestions(projects: &[Project]) -> Vec<SuggestionRow> {
+    let mut scored: Vec<(String, String, f64)> = Vec::new();
     for (rank, p) in projects.iter().enumerate() {
         let topic = p.topic.trim();
         if topic.is_empty() {
@@ -1355,26 +1355,56 @@ fn build_suggestions(projects: &[Project]) -> Vec<SharedString> {
         let weight = 1.0 / (1.0 + rank as f64);
         if let Some(entry) = scored
             .iter_mut()
-            .find(|(t, _)| t.eq_ignore_ascii_case(topic))
+            .find(|(t, _, _)| t.eq_ignore_ascii_case(topic))
         {
-            entry.1 += weight;
+            entry.2 += weight;
         } else {
-            scored.push((topic.to_string(), weight));
+            scored.push((topic.to_string(), p.title.trim().to_string(), weight));
         }
     }
-    scored.sort_by(|a, b| b.1.total_cmp(&a.1));
-    let mut out: Vec<SharedString> = scored.into_iter().take(6).map(|(t, _)| t.into()).collect();
-    for fallback in ["Yellow by Coldplay", "Interstellar", "cast iron cooking"] {
+    scored.sort_by(|a, b| b.2.total_cmp(&a.2));
+    let mut out: Vec<SuggestionRow> = scored
+        .into_iter()
+        .take(6)
+        .map(|(topic, title, _)| {
+            let prompt = if title.is_empty() || title.eq_ignore_ascii_case(&topic) {
+                "From your recent ideas".to_string()
+            } else {
+                title
+            };
+            SuggestionRow {
+                topic: topic.into(),
+                prompt: truncate_chars(&prompt, 90).into(),
+            }
+        })
+        .collect();
+    for (topic, prompt) in [
+        ("Yellow by Coldplay", "A song with a story behind it"),
+        ("Interstellar", "A film full of big questions"),
+        ("cast iron cooking", "Bring a skillet back to life"),
+    ] {
         if out.len() >= 4 {
             break;
         }
         if !out
             .iter()
-            .any(|t| t.as_str().eq_ignore_ascii_case(fallback))
+            .any(|s| s.topic.as_str().eq_ignore_ascii_case(topic))
         {
-            out.push(fallback.into());
+            out.push(SuggestionRow {
+                topic: topic.into(),
+                prompt: prompt.into(),
+            });
         }
     }
+    out
+}
+
+fn truncate_chars(text: &str, max: usize) -> String {
+    if text.chars().count() <= max {
+        return text.to_string();
+    }
+    let mut out: String = text.chars().take(max.saturating_sub(1)).collect();
+    out.push('…');
     out
 }
 

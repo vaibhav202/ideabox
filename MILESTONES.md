@@ -423,3 +423,7 @@ User feedback: the app felt like too many decisions for someone who just wants Y
 - **Create screen:** larger heading (28 px), tagline unchanged, no field label, and a short placeholder ("Describe the video you want to make"); more breathing room above Get 5 ideas.
 - **Library edit mode:** Edit / Done in the header toggles selection; cards show a check box and toggle instead of opening. A bottom bar offers Select all / Clear all and Delete (N); deleting removes the selected projects, saves the store, clears the open plan if it was deleted, and returns to normal mode.
 - **Outline tick:** the check glyph is now centered by formula (16 dp glyph inside the 24 dp box), and the box itself is centered against each variable-height row.
+
+## 2026-12-18 — M5.13: Topic carousel
+
+- "Try a topic" is now a carousel: one card at a time showing the topic plus a short prompt (the saved idea title, or a starter line), with ‹ › arrows and page dots. The 5 s timer still advances it; suggestions became `SuggestionRow { topic, prompt }`.

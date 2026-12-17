@@ -64,6 +64,119 @@ export struct ProjectRow {
     selected: bool,
 }
 
+export struct SuggestionRow {
+    topic: string,
+    prompt: string,
+}
+
+// One-page-at-a-time topic carousel: topic + short prompt, arrows and dots.
+component TopicCarousel inherits VerticalLayout {
+    in property <[SuggestionRow]> items;
+    in property <int> index: 0;
+    in property <color> card-fill: Theme.surface-low;
+    callback selected(int);
+    callback use-topic(string);
+
+    spacing: 8px;
+
+    property <int> count: max(1, root.items.length);
+    property <int> current: Math.mod(root.index, root.count);
+
+    HorizontalLayout {
+        spacing: 8px;
+
+        Rectangle {
+            width: 28px;
+            background: transparent;
+
+            Text {
+                text: "‹";
+                font-size: 26px;
+                color: Theme.on-surface-variant;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+
+            TouchArea {
+                clicked => {
+                    root.selected(Math.mod(root.current - 1, root.count));
+                }
+            }
+        }
+
+        Rectangle {
+            horizontal-stretch: 1;
+            height: 104px;
+            border-radius: 16px;
+            background: root.card-fill;
+            clip: true;
+
+            VerticalLayout {
+                padding: 14px;
+                spacing: 4px;
+
+                Text {
+                    text: root.items[root.current].topic;
+                    font-size: 16px;
+                    font-weight: 500;
+                    color: Theme.on-surface;
+                    wrap: word-wrap;
+                }
+
+                Text {
+                    text: root.items[root.current].prompt;
+                    font-size: 12px;
+                    color: Theme.on-surface-variant;
+                    wrap: word-wrap;
+                }
+            }
+
+            TouchArea {
+                clicked => {
+                    root.use-topic(root.items[root.current].topic);
+                }
+            }
+        }
+
+        Rectangle {
+            width: 28px;
+            background: transparent;
+
+            Text {
+                text: "›";
+                font-size: 26px;
+                color: Theme.on-surface-variant;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+
+            TouchArea {
+                clicked => {
+                    root.selected(Math.mod(root.current + 1, root.count));
+                }
+            }
+        }
+    }
+
+    HorizontalLayout {
+        alignment: center;
+        spacing: 6px;
+
+        for it[idx] in root.items: Rectangle {
+            width: 6px;
+            height: 6px;
+            border-radius: 3px;
+            background: idx == root.current ? Theme.primary : Theme.outline-variant;
+
+            TouchArea {
+                clicked => {
+                    root.selected(idx);
+                }
+            }
+        }
+    }
+}
+
 // --- Feature forms ---------------------------------------------------------
 
 // Multiline text field that grows with its content. The built-in TextInput
@@ -137,12 +250,13 @@ component FieldLabel inherits HorizontalLayout {
 component CreateForm inherits VerticalLayout {
     in-out property <string> topic-text;
     in-out property <int> topic-type: 2;
-    in property <[string]> suggestions: ["Yellow by Coldplay", "Interstellar"];
+    in property <[SuggestionRow]> suggestions;
     in property <[ProjectRow]> history;
     in property <int> tip: 0;
     in-out property <color> backdrop: Theme.surface;
     in property <color> recent-fill: Theme.surface-low;
     callback generate-requested();
+    callback tip-selected(int);
 
     alignment: start;
     spacing: 20px;
@@ -199,27 +313,15 @@ component CreateForm inherits VerticalLayout {
             color: Theme.on-surface;
         }
 
-        // Two slots, each rotating in place every 5 s (window timer).
-        ListItemCard {
-            visible: root.suggestions.length > 0;
-            icon: Icons.spark;
-            headline: root.suggestions[Math.mod(2 * root.tip, max(1, root.suggestions.length))];
-            meta: "Based on what you make";
-            fill-color: root.recent-fill;
-            clicked => {
-                root.topic-text = self.headline;
-                root.topic-type = 2;
+        TopicCarousel {
+            items: root.suggestions;
+            index: root.tip;
+            card-fill: root.recent-fill;
+            selected(i) => {
+                root.tip-selected(i);
             }
-        }
-
-        ListItemCard {
-            visible: root.suggestions.length > 1;
-            icon: Icons.spark;
-            headline: root.suggestions[Math.mod(2 * root.tip + 1, max(1, root.suggestions.length))];
-            meta: "From your recent ideas";
-            fill-color: root.recent-fill;
-            clicked => {
-                root.topic-text = self.headline;
+            use-topic(t) => {
+                root.topic-text = t;
                 root.topic-type = 2;
             }
         }
@@ -1167,7 +1269,11 @@ export component AppWindow inherits Window {
     in-out property <int> video-angle: 0;   // 0 Explainer, 1 Review, 2 Theory
 
     // Home "Try a topic" rotation + recent history (set from Rust).
-    in-out property <[string]> suggestions: ["Yellow by Coldplay", "Interstellar"];
+    in-out property <[SuggestionRow]> suggestions: [
+        { topic: "Yellow by Coldplay", prompt: "A song with a story behind it" },
+        { topic: "Interstellar", prompt: "A film full of big questions" },
+        { topic: "cast iron cooking", prompt: "Bring a skillet back to life" }
+    ];
     in-out property <[ProjectRow]> history;
     in-out property <int> tip-index: 0;
 
@@ -1252,7 +1358,7 @@ export component AppWindow inherits Window {
     // Rotate the home topic suggestions every 5 s.
     Timer {
         interval: 5s;
-        running: root.suggestions.length > 2;
+        running: root.suggestions.length > 1;
         triggered => {
             root.tip-index = Math.mod(root.tip-index + 1, max(1, root.suggestions.length));
         }
@@ -1402,6 +1508,9 @@ export component AppWindow inherits Window {
                         suggestions: root.suggestions;
                         history: root.history;
                         tip: root.tip-index;
+                        tip-selected(i) => {
+                            root.tip-index = i;
+                        }
                         generate-requested => {
                             root.start-search();
                         }
@@ -1700,6 +1809,9 @@ export component AppWindow inherits Window {
                                 suggestions: root.suggestions;
                                 history: root.history;
                                 tip: root.tip-index;
+                                tip-selected(i) => {
+                                    root.tip-index = i;
+                                }
                                 generate-requested => {
                                     root.start-search();
                                 }
