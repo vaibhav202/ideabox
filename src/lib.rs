@@ -789,6 +789,101 @@ fn setup_window() -> AppWindow {
         }
     });
 
+    // Library edit mode: select ideas individually or all, then delete.
+    let weak_le = ui.as_weak();
+    let projects_le = projects_state.clone();
+    ui.on_library_edit_toggled(move || {
+        let Some(ui) = weak_le.upgrade() else {
+            return;
+        };
+        let editing = !ui.get_library_editing();
+        ui.set_library_editing(editing);
+        if !editing {
+            library_selection()
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .clear();
+        }
+        let guard = projects_le.lock().unwrap_or_else(|p| p.into_inner());
+        push_board(&ui, &guard);
+    });
+
+    let weak_ts = ui.as_weak();
+    let projects_ts = projects_state.clone();
+    ui.on_toggle_select(move |id| {
+        {
+            let mut selected = library_selection()
+                .lock()
+                .unwrap_or_else(|p| p.into_inner());
+            let id = id.to_string();
+            if let Some(pos) = selected.iter().position(|s| s == &id) {
+                selected.remove(pos);
+            } else {
+                selected.push(id);
+            }
+        }
+        if let Some(ui) = weak_ts.upgrade() {
+            let guard = projects_ts.lock().unwrap_or_else(|p| p.into_inner());
+            push_board(&ui, &guard);
+        }
+    });
+
+    let weak_sa = ui.as_weak();
+    let projects_sa = projects_state.clone();
+    ui.on_select_all(move || {
+        {
+            let guard = projects_sa.lock().unwrap_or_else(|p| p.into_inner());
+            let mut selected = library_selection()
+                .lock()
+                .unwrap_or_else(|p| p.into_inner());
+            let all_selected = !guard.is_empty() && guard.iter().all(|p| selected.contains(&p.id));
+            selected.clear();
+            if !all_selected {
+                selected.extend(guard.iter().map(|p| p.id.clone()));
+            }
+        }
+        if let Some(ui) = weak_sa.upgrade() {
+            let guard = projects_sa.lock().unwrap_or_else(|p| p.into_inner());
+            push_board(&ui, &guard);
+        }
+    });
+
+    let weak_ds = ui.as_weak();
+    let projects_ds = projects_state.clone();
+    let current_ds = current_state.clone();
+    ui.on_delete_selected(move || {
+        let ids = library_selection()
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone();
+        if ids.is_empty() {
+            return;
+        }
+        {
+            let mut guard = projects_ds.lock().unwrap_or_else(|p| p.into_inner());
+            guard.retain(|p| !ids.iter().any(|id| id == &p.id));
+            save_projects(&guard);
+        }
+        library_selection()
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clear();
+        {
+            let mut current = current_ds.lock().unwrap_or_else(|p| p.into_inner());
+            if current
+                .as_ref()
+                .is_some_and(|id| ids.iter().any(|s| s == id))
+            {
+                *current = None;
+            }
+        }
+        if let Some(ui) = weak_ds.upgrade() {
+            ui.set_library_editing(false);
+            let guard = projects_ds.lock().unwrap_or_else(|p| p.into_inner());
+            push_board(&ui, &guard);
+        }
+    });
+
     let projects_title = projects_state.clone();
     let current_title = current_state.clone();
     ui.on_plan_set_title(move |v| {
@@ -1216,6 +1311,10 @@ fn mutate_current(
 fn push_board(ui: &AppWindow, projects: &[Project]) {
     let mut sorted: Vec<Project> = projects.to_vec();
     sorted.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
+    let selected = library_selection()
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .clone();
     let rows: Vec<ProjectRow> = sorted
         .iter()
         .map(|p| ProjectRow {
@@ -1224,14 +1323,23 @@ fn push_board(ui: &AppWindow, projects: &[Project]) {
             title: p.title.clone().into(),
             kind: kind_label(&p.angle_kind).into(),
             updated: format_updated(p.updated_at).into(),
+            selected: selected.iter().any(|id| id == &p.id),
         })
         .collect();
     ui.set_board_empty(sorted.is_empty());
+    ui.set_library_selected_count(selected.len() as i32);
     ui.set_history(ModelRc::new(VecModel::from(
         rows.iter().take(5).cloned().collect::<Vec<_>>(),
     )));
     ui.set_suggestions(ModelRc::new(VecModel::from(build_suggestions(&sorted))));
     ui.set_board(ModelRc::new(VecModel::from(rows)));
+}
+
+/// Ids of Library ideas selected in edit mode (shared with the UI rows).
+fn library_selection() -> &'static std::sync::Mutex<Vec<String>> {
+    static SELECTION: std::sync::OnceLock<std::sync::Mutex<Vec<String>>> =
+        std::sync::OnceLock::new();
+    SELECTION.get_or_init(|| std::sync::Mutex::new(Vec::new()))
 }
 
 /// First-pass taste ranking for the home "Try a topic" rotation: topics you

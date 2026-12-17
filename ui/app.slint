@@ -61,6 +61,7 @@ export struct ProjectRow {
     title: string,
     kind: string,
     updated: string,
+    selected: bool,
 }
 
 // --- Feature forms ---------------------------------------------------------
@@ -144,12 +145,12 @@ component CreateForm inherits VerticalLayout {
     callback generate-requested();
 
     alignment: start;
-    spacing: 16px;
+    spacing: 20px;
 
     Text {
         text: "What’s your video about?";
         font-family: "Roboto Flex Expanded";
-        font-size: 22px;
+        font-size: 28px;
         font-weight: 600;
         color: Theme.on-surface;
     }
@@ -164,15 +165,9 @@ component CreateForm inherits VerticalLayout {
     VerticalLayout {
         spacing: 4px;
 
-        Text {
-            text: "Video topic or prompt";
-            font-size: 12px;
-            color: Theme.on-surface-variant;
-        }
-
         AutoField {
             value <=> root.topic-text;
-            placeholder-text: "e.g. Yellow by Coldplay, or a full brief: a 10 minute explainer for beginners about…";
+            placeholder-text: "Describe the video you want to make";
         }
 
         Text {
@@ -805,42 +800,76 @@ component SavedIdeaCard inherits Rectangle {
     in property <string> title;
     in property <string> kind;
     in property <string> updated;
+    in property <bool> editing: false;
+    in property <bool> selected: false;
     callback clicked();
+    callback toggled();
 
     height: 104px;
     border-radius: 16px;
-    background: Theme.surface-low;
+    background: root.selected ? Theme.secondary-container : Theme.surface-low;
 
-    VerticalLayout {
+    animate background { duration: 200ms; }
+
+    HorizontalLayout {
         padding: 16px;
-        spacing: 4px;
+        spacing: 12px;
 
-        Text {
-            text: root.topic;
-            font-family: "Roboto Flex Expanded";
-            font-size: 15px;
-            font-weight: 600;
-            color: Theme.on-surface;
-            wrap: word-wrap;
+        if root.editing: VerticalLayout {
+            alignment: center;
+
+            Rectangle {
+                width: 24px;
+                height: 24px;
+                border-radius: 6px;
+                background: root.selected ? Theme.primary : transparent;
+                border-width: root.selected ? 0px : 1.5px;
+                border-color: Theme.outline;
+
+                if root.selected: IconGlyph {
+                    x: 4px;
+                    y: 4px;
+                    glyph-size: 16px;
+                    source: Icons.check;
+                    tint: Theme.on-primary;
+                }
+            }
         }
 
-        Text {
-            text: root.title;
-            font-size: 14px;
-            color: Theme.on-surface-variant;
-            wrap: word-wrap;
-        }
+        VerticalLayout {
+            spacing: 4px;
 
-        Text {
-            text: root.kind + " · " + root.updated;
-            font-size: 12px;
-            color: Theme.on-surface-variant;
+            Text {
+                text: root.topic;
+                font-family: "Roboto Flex Expanded";
+                font-size: 15px;
+                font-weight: 600;
+                color: Theme.on-surface;
+                wrap: word-wrap;
+            }
+
+            Text {
+                text: root.title;
+                font-size: 14px;
+                color: Theme.on-surface-variant;
+                wrap: word-wrap;
+            }
+
+            Text {
+                text: root.kind + " · " + root.updated;
+                font-size: 12px;
+                color: Theme.on-surface-variant;
+            }
         }
     }
 
     TouchArea {
         clicked => {
-            root.clicked();
+            if root.editing {
+                root.toggled();
+            } else {
+                root.clicked();
+            }
         }
     }
 }
@@ -848,17 +877,45 @@ component SavedIdeaCard inherits Rectangle {
 component LibraryContent inherits VerticalLayout {
     in property <[ProjectRow]> board;
     in property <bool> is-empty: true;
+    in property <bool> editing: false;
+    in property <int> selected-count: 0;
     callback open-project(string);
+    callback edit-toggled();
+    callback toggle-select(string);
+    callback select-all();
+    callback delete-selected();
 
     alignment: start;
     spacing: 12px;
 
-    Text {
-        text: "Saved ideas";
-        font-family: "Roboto Flex Expanded";
-        font-size: 22px;
-        font-weight: 600;
-        color: Theme.on-surface;
+    HorizontalLayout {
+        Text {
+            text: "Saved ideas";
+            font-family: "Roboto Flex Expanded";
+            font-size: 22px;
+            font-weight: 600;
+            color: Theme.on-surface;
+            vertical-alignment: center;
+        }
+
+        Rectangle {
+            horizontal-stretch: 1;
+            background: transparent;
+        }
+
+        if !root.is-empty: Text {
+            text: root.editing ? "Done" : "Edit";
+            font-size: 14px;
+            font-weight: 600;
+            color: Theme.primary;
+            vertical-alignment: center;
+
+            TouchArea {
+                clicked => {
+                    root.edit-toggled();
+                }
+            }
+        }
     }
 
     Text {
@@ -881,8 +938,43 @@ component LibraryContent inherits VerticalLayout {
             title: row.title;
             kind: row.kind;
             updated: row.updated;
+            editing: root.editing;
+            selected: row.selected;
             clicked => {
                 root.open-project(row.id);
+            }
+            toggled => {
+                root.toggle-select(row.id);
+            }
+        }
+    }
+
+    if root.editing: HorizontalLayout {
+        spacing: 12px;
+
+        Text {
+            text: root.selected-count == root.board.length && root.board.length > 0 ? "Clear all" : "Select all";
+            font-size: 14px;
+            font-weight: 600;
+            color: Theme.primary;
+            vertical-alignment: center;
+
+            TouchArea {
+                clicked => {
+                    root.select-all();
+                }
+            }
+        }
+
+        Rectangle {
+            horizontal-stretch: 1;
+            background: transparent;
+        }
+
+        FilledButton {
+            text: "Delete (" + root.selected-count + ")";
+            clicked => {
+                root.delete-selected();
             }
         }
     }
@@ -1118,6 +1210,8 @@ export component AppWindow inherits Window {
     in-out property <bool> outline-all-done: false;
     in-out property <[ProjectRow]> board;
     in-out property <bool> board-empty: true;
+    in-out property <bool> library-editing: false;
+    in-out property <int> library-selected-count: 0;
 
     // Snackbar state.
     in-out property <string> snackbar-text: "";
@@ -1142,6 +1236,10 @@ export component AppWindow inherits Window {
     callback copy-plan();
     callback copy-part(int);
     callback outline-all();
+    callback library-edit-toggled();
+    callback toggle-select(string);
+    callback select-all();
+    callback delete-selected();
 
     Timer {
         interval: 2500ms;
@@ -1504,11 +1602,25 @@ export component AppWindow inherits Window {
                     LibraryContent {
                         board: root.board;
                         is-empty: root.board-empty;
+                        editing: root.library-editing;
+                        selected-count: root.library-selected-count;
                         open-project(id) => {
                             root.plan-from-library = true;
                             root.destination = 0;
                             root.show-plan = true;
                             root.open-project(id);
+                        }
+                        edit-toggled => {
+                            root.library-edit-toggled();
+                        }
+                        toggle-select(id) => {
+                            root.toggle-select(id);
+                        }
+                        select-all => {
+                            root.select-all();
+                        }
+                        delete-selected => {
+                            root.delete-selected();
                         }
                     }
                 }
@@ -1784,11 +1896,25 @@ export component AppWindow inherits Window {
                         LibraryContent {
                             board: root.board;
                             is-empty: root.board-empty;
+                            editing: root.library-editing;
+                            selected-count: root.library-selected-count;
                             open-project(id) => {
                                 root.plan-from-library = true;
                                 root.destination = 0;
                                 root.show-plan = true;
                                 root.open-project(id);
+                            }
+                            edit-toggled => {
+                                root.library-edit-toggled();
+                            }
+                            toggle-select(id) => {
+                                root.toggle-select(id);
+                            }
+                            select-all => {
+                                root.select-all();
+                            }
+                            delete-selected => {
+                                root.delete-selected();
                             }
                         }
                     }

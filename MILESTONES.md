@@ -417,3 +417,9 @@ User feedback: the app felt like too many decisions for someone who just wants Y
 - **YouTube references are optional:** `/search` only needs `GROQ_API_KEY`. If YouTube isn't configured, the search fails, or nothing relevant comes back, it still writes five original ideas from the brief alone (cards then show no "Inspired by" line). Reference videos are assigned round-robin and the YouTube query is built from stop-word-filtered keywords instead of the raw paragraph. Cache key bumped to `ideas:v4`.
 - **Topic tips rotate in place:** the two "Try a topic" slots are fixed positions whose text advances independently (even/odd entries) every 5 s, instead of the list shifting between columns.
 - **Outline select-all:** a Mark all / Clear all action next to the outline toggles every beat; copied outlines include only ticked beats and renumber them from 1.
+
+## 2026-12-18 — M5.12: Library edit mode, calmer Create header
+
+- **Create screen:** larger heading (28 px), tagline unchanged, no field label, and a short placeholder ("Describe the video you want to make"); more breathing room above Get 5 ideas.
+- **Library edit mode:** Edit / Done in the header toggles selection; cards show a check box and toggle instead of opening. A bottom bar offers Select all / Clear all and Delete (N); deleting removes the selected projects, saves the store, clears the open plan if it was deleted, and returns to normal mode.
+- **Outline tick:** the check glyph is now centered by formula (16 dp glyph inside the 24 dp box), and the box itself is centered against each variable-height row.
