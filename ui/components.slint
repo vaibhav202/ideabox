@@ -1,0 +1,1408 @@
+import { Theme, Icons } from "theme.slint";
+
+// --- Icon primitives -------------------------------------------------------
+
+export component IconGlyph inherits Rectangle {
+    in property <image> source;
+    in property <color> tint: Theme.on-surface;
+    in property <length> glyph-size: 24px;
+
+    // Fixed box size: correct in manual placement (nav indicators, FAB).
+    // In layout rows, call sites wrap this in a centered VerticalLayout,
+    // because fixed-size row items are top-aligned on the cross axis.
+    width: root.glyph-size;
+    height: root.glyph-size;
+    background: transparent;
+
+    Image {
+        width: root.glyph-size;
+        height: root.glyph-size;
+        source: root.source;
+        colorize: root.tint;
+    }
+}
+
+export component IconButton inherits Rectangle {
+    in property <image> icon;
+    in property <color> tint: Theme.on-surface-variant;
+    callback clicked();
+
+    // Center the fixed 48dp hit target inside the (possibly stretched) box.
+    horizontal-stretch: 0;
+    background: transparent;
+
+    HorizontalLayout {
+        alignment: center;
+
+        VerticalLayout {
+            alignment: center;
+
+            Rectangle {
+                width: 48px;
+                height: 48px;
+                border-radius: 24px;
+                background: touch.pressed ? Theme.surface-high : touch.has-hover ? Theme.surface-low : transparent;
+
+                animate background { duration: 120ms; }
+
+                IconGlyph {
+                    x: 12px;
+                    y: 12px;
+                    source: root.icon;
+                    tint: root.tint;
+                }
+
+                touch := TouchArea {
+                    clicked => {
+                        root.clicked();
+                    }
+                }
+            }
+        }
+    }
+}
+
+// --- Buttons ---------------------------------------------------------------
+// MD3 default height 40dp, full corner radius, 24dp horizontal padding,
+// 8dp icon gap, Label Large (14sp / 500). Generate uses the 56dp height.
+
+export component FilledButton inherits Rectangle {
+    in property <string> text;
+    in property <image> icon;
+    in property <bool> has-icon: false;
+    in property <length> button-height: 40px;
+    callback clicked();
+
+    height: root.button-height;
+    border-radius: root.button-height / 2;
+    background: Theme.primary;
+
+    animate background { duration: 250ms; }
+
+    Rectangle {
+        width: root.width;
+        height: root.height;
+        border-radius: root.button-height / 2;
+        background: #000000;
+        opacity: touch.pressed ? 0.12 : 0.0;
+
+        animate opacity { duration: 120ms; }
+    }
+
+    HorizontalLayout {
+        padding-left: 24px;
+        padding-right: 24px;
+        spacing: 8px;
+        alignment: center;
+
+        if root.has-icon: VerticalLayout {
+            alignment: center;
+
+            IconGlyph {
+                source: root.icon;
+                tint: Theme.on-primary;
+                glyph-size: 18px;
+            }
+        }
+
+        Text {
+            text: root.text;
+            font-size: 14px;
+            font-weight: 500;
+            color: Theme.on-primary;
+            vertical-alignment: center;
+        }
+    }
+
+    touch := TouchArea {
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
+export component TonalButton inherits Rectangle {
+    in property <string> text;
+    in property <image> icon;
+    in property <bool> has-icon: false;
+    in property <length> button-height: 40px;
+    callback clicked();
+
+    height: root.button-height;
+    border-radius: root.button-height / 2;
+    background: Theme.secondary-container;
+
+    animate background { duration: 250ms; }
+
+    Rectangle {
+        width: root.width;
+        height: root.height;
+        border-radius: root.button-height / 2;
+        background: #000000;
+        opacity: touch.pressed ? 0.10 : 0.0;
+
+        animate opacity { duration: 120ms; }
+    }
+
+    HorizontalLayout {
+        padding-left: 24px;
+        padding-right: 24px;
+        spacing: 8px;
+        alignment: center;
+
+        if root.has-icon: VerticalLayout {
+            alignment: center;
+
+            IconGlyph {
+                source: root.icon;
+                tint: Theme.on-secondary-container;
+                glyph-size: 18px;
+            }
+        }
+
+        Text {
+            text: root.text;
+            font-size: 14px;
+            font-weight: 500;
+            color: Theme.on-secondary-container;
+            vertical-alignment: center;
+        }
+    }
+
+    touch := TouchArea {
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
+export component OutlinedButton inherits Rectangle {
+    in property <string> text;
+    in property <image> icon;
+    in property <bool> has-icon: false;
+    in property <length> button-height: 40px;
+    callback clicked();
+
+    height: root.button-height;
+    border-radius: root.button-height / 2;
+    border-width: 1px;
+    border-color: Theme.outline;
+    background: transparent;
+
+    animate border-color { duration: 250ms; }
+
+    HorizontalLayout {
+        padding-left: 24px;
+        padding-right: 24px;
+        spacing: 8px;
+        alignment: center;
+
+        if root.has-icon: VerticalLayout {
+            alignment: center;
+
+            IconGlyph {
+                source: root.icon;
+                tint: Theme.primary;
+                glyph-size: 18px;
+            }
+        }
+
+        Text {
+            text: root.text;
+            font-size: 14px;
+            font-weight: 500;
+            color: Theme.primary;
+            vertical-alignment: center;
+        }
+    }
+
+    touch := TouchArea {
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
+// --- Selection controls ----------------------------------------------------
+
+export component FilterChip inherits Rectangle {
+    in property <string> text;
+    in property <bool> selected: false;
+    callback clicked();
+
+    height: 32px;
+    border-radius: 10px;
+    border-width: 1px;
+    border-color: root.selected ? transparent : Theme.outline;
+    background: root.selected ? Theme.secondary-container : transparent;
+
+    animate background { duration: 180ms; }
+    animate border-color { duration: 180ms; }
+
+    HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 16px;
+        spacing: 8px;
+        alignment: center;
+
+        if root.selected: VerticalLayout {
+            alignment: center;
+
+            IconGlyph {
+                source: Icons.check;
+                tint: Theme.on-secondary-container;
+                glyph-size: 18px;
+            }
+        }
+
+        Text {
+            text: root.text;
+            font-size: 14px;
+            font-weight: 500;
+            color: root.selected ? Theme.on-secondary-container : Theme.on-surface-variant;
+            vertical-alignment: center;
+        }
+    }
+
+    touch := TouchArea {
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
+export component TagChip inherits Rectangle {
+    in property <string> text;
+
+    height: 32px;
+    border-radius: 8px;
+    border-width: 1px;
+    border-color: Theme.outline;
+    background: transparent;
+
+    HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 16px;
+        alignment: center;
+
+        Text {
+            text: root.text;
+            font-size: 14px;
+            font-weight: 500;
+            color: Theme.on-surface-variant;
+            vertical-alignment: center;
+        }
+    }
+}
+
+// Single-select segmented button: Song / Film (40dp, full radius, 1dp outline).
+export component SegmentedButton inherits Rectangle {
+    in-out property <int> selected: 1;
+
+    height: 40px;
+    border-radius: 20px;
+    border-width: 1px;
+    border-color: Theme.outline;
+    clip: true;
+    background: transparent;
+
+    HorizontalLayout {
+        spacing: 0px;
+
+        Rectangle {
+            horizontal-stretch: 1;
+            background: root.selected == 0 ? Theme.secondary-container : transparent;
+
+            animate background { duration: 180ms; }
+
+            HorizontalLayout {
+                padding-left: 16px;
+                padding-right: 16px;
+                spacing: 8px;
+                alignment: center;
+
+                VerticalLayout {
+                    alignment: center;
+
+                    IconGlyph {
+                        source: root.selected == 0 ? Icons.check : Icons.music;
+                        tint: root.selected == 0 ? Theme.on-secondary-container : Theme.on-surface;
+                        glyph-size: 18px;
+                    }
+                }
+
+                Text {
+                    text: "Song";
+                    font-size: 14px;
+                    font-weight: 500;
+                    color: root.selected == 0 ? Theme.on-secondary-container : Theme.on-surface;
+                    vertical-alignment: center;
+                }
+            }
+
+            TouchArea {
+                clicked => {
+                    root.selected = 0;
+                }
+            }
+        }
+
+        Rectangle {
+            width: 1px;
+            background: Theme.outline;
+        }
+
+        Rectangle {
+            horizontal-stretch: 1;
+            background: root.selected == 1 ? Theme.secondary-container : transparent;
+
+            animate background { duration: 180ms; }
+
+            HorizontalLayout {
+                padding-left: 16px;
+                padding-right: 16px;
+                spacing: 8px;
+                alignment: center;
+
+                VerticalLayout {
+                    alignment: center;
+
+                    IconGlyph {
+                        source: root.selected == 1 ? Icons.check : Icons.movie;
+                        tint: root.selected == 1 ? Theme.on-secondary-container : Theme.on-surface;
+                        glyph-size: 18px;
+                    }
+                }
+
+                Text {
+                    text: "Film";
+                    font-size: 14px;
+                    font-weight: 500;
+                    color: root.selected == 1 ? Theme.on-secondary-container : Theme.on-surface;
+                    vertical-alignment: center;
+                }
+            }
+
+            TouchArea {
+                clicked => {
+                    root.selected = 1;
+                }
+            }
+        }
+    }
+}
+
+component RadioIndicator inherits Rectangle {
+    in property <bool> selected: false;
+
+    width: 20px;
+    height: 20px;
+    border-radius: 10px;
+    border-width: 2px;
+    border-color: root.selected ? Theme.primary : Theme.on-surface-variant;
+    background: transparent;
+
+    if root.selected: Rectangle {
+        x: 5px;
+        y: 5px;
+        width: 10px;
+        height: 10px;
+        border-radius: 5px;
+        background: Theme.primary;
+    }
+}
+
+// --- Media artwork ---------------------------------------------------------
+// Original abstract space illustration from the mock: gradient field, planet
+// with crescent shadow, orbit ring and stars. Planet scales with height.
+
+export component MediaArtwork inherits Rectangle {
+    in property <string> eyebrow: "";
+    in property <string> headline: "";
+    in property <bool> show-text: true;
+    in property <length> corner-radius: 16px;
+    // Art direction: 0 space mystery, 1 golden hour, 2 neon city.
+    in property <int> mood: 0;
+    in property <string> mood-label: "";
+    callback tapped();
+
+    clip: true;
+    border-radius: root.corner-radius;
+    background: root.mood == 0 ? @linear-gradient(135deg, #1C1830 0%, #4F378B 100%) : root.mood == 1 ? @linear-gradient(135deg, #2E1420 0%, #8C3B22 100%) : @linear-gradient(135deg, #071A30 0%, #0E4D5C 100%);
+
+    // Slint has no ellipse element; circles are rectangles with radius = size / 2.
+    planet := Rectangle {
+        x: root.width - root.height * 0.62 - root.height * 0.16;
+        y: -root.height * 0.06;
+        width: root.height * 0.62;
+        height: root.height * 0.62;
+        border-radius: root.height * 0.31;
+        background: root.mood == 0 ? #D0BCFF : root.mood == 1 ? #FFD9A0 : #7DF0D4;
+
+        animate background { duration: 300ms; }
+    }
+
+    Rectangle {
+        x: planet.x + planet.width * 0.30;
+        y: planet.y - root.height * 0.02;
+        width: root.height * 0.56;
+        height: root.height * 0.56;
+        border-radius: root.height * 0.28;
+        background: root.mood == 0 ? #2D2452 : root.mood == 1 ? #4A2118 : #082A33;
+
+        animate background { duration: 300ms; }
+    }
+
+    Rectangle {
+        x: planet.x + planet.width / 2 - root.height * 0.48;
+        y: planet.y + root.height * 0.20;
+        width: root.height * 0.95;
+        height: root.height * 0.26;
+        border-radius: root.height * 0.13;
+        background: transparent;
+        border-width: 2px;
+        border-color: root.mood == 0 ? #EFB8C8 : root.mood == 1 ? #FFB59E : #FF8FC7;
+        transform-rotation: -18deg;
+
+        animate border-color { duration: 300ms; }
+    }
+
+    Rectangle {
+        x: root.width * 0.30;
+        y: root.height * 0.16;
+        width: 3px;
+        height: 3px;
+        border-radius: 2px;
+        background: #FFFFFF;
+    }
+
+    Rectangle {
+        x: root.width * 0.10;
+        y: root.height * 0.14;
+        width: 2px;
+        height: 2px;
+        border-radius: 1px;
+        background: #FFFFFF;
+    }
+
+    Rectangle {
+        x: root.width * 0.38;
+        y: root.height * 0.78;
+        width: 3px;
+        height: 3px;
+        border-radius: 2px;
+        background: #FFFFFF;
+    }
+
+    if root.show-text: Text {
+        x: 20px;
+        y: root.height - 54px;
+        text: root.eyebrow;
+        font-family: "Roboto Flex Expanded";
+        font-size: 12px;
+        font-weight: 600;
+        color: root.mood == 0 ? #EADDFF : root.mood == 1 ? #FFE3C2 : #B8F1E4;
+
+        animate color { duration: 300ms; }
+    }
+
+    if root.show-text: Text {
+        x: 20px;
+        y: root.height - 36px;
+        text: root.headline;
+        font-family: "Roboto Flex Expanded";
+        font-size: 22px;
+        font-weight: 600;
+        color: #FFFFFF;
+    }
+
+    if root.mood-label != "": Rectangle {
+        x: parent.width - self.width - 12px;
+        y: parent.height - 34px;
+        width: mood-text.preferred-width + 20px;
+        height: 22px;
+        border-radius: 11px;
+        background: Theme.surface.with-alpha(0.88);
+
+        mood-text := Text {
+            width: 100%;
+            height: 100%;
+            text: root.mood-label;
+            font-size: 11px;
+            font-weight: 600;
+            color: Theme.on-surface;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+
+    TouchArea {
+        enabled: root.mood-label != "";
+        clicked => {
+            root.tapped();
+        }
+    }
+}
+
+// Topic summary strip shown at the top of the package (phone/tablet).
+export component TopicSummaryCard inherits Rectangle {
+    in property <string> title;
+    in property <string> meta;
+    callback edit-clicked();
+
+    border-radius: 20px;
+    background: Theme.surface-high;
+
+    animate background { duration: 250ms; }
+
+    HorizontalLayout {
+        padding-top: 12px;
+        padding-bottom: 12px;
+        padding-left: 12px;
+        padding-right: 4px;
+        spacing: 12px;
+
+        MediaArtwork {
+            width: 96px;
+            height: 56px;
+            corner-radius: 8px;
+            show-text: false;
+        }
+
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+
+            VerticalLayout {
+                Text {
+                    text: root.title;
+                    font-family: "Roboto Flex Expanded";
+                    font-size: 16px;
+                    font-weight: 500;
+                    color: Theme.on-surface;
+                }
+
+                Text {
+                    text: root.meta;
+                    font-size: 12px;
+                    color: Theme.on-surface-variant;
+                }
+            }
+        }
+
+        IconButton {
+            icon: Icons.edit;
+            clicked => {
+                root.edit-clicked();
+            }
+        }
+    }
+}
+
+// --- Text field ------------------------------------------------------------
+
+// Outlined text field (56dp) with floating label notched into the border.
+// `backdrop` must match the surface behind the field so the notch masks the border.
+export component OutlinedTextField inherits VerticalLayout {
+    in-out property <string> text <=> edit.text;
+    in property <string> label;
+    in property <string> placeholder;
+    in property <string> supporting: "";
+    in property <color> backdrop: Theme.surface;
+
+    spacing: 4px;
+
+    Rectangle {
+        height: 56px;
+        border-radius: 4px;
+        border-width: 1px;
+        border-color: Theme.outline;
+        background: transparent;
+
+        animate border-color { duration: 250ms; }
+
+        edit := TextInput {
+            x: 16px;
+            width: parent.width - 32px;
+            height: 56px;
+            font-size: 16px;
+            color: Theme.on-surface;
+            vertical-alignment: center;
+        }
+
+        if root.text == "": Text {
+            x: 16px;
+            width: parent.width - 32px;
+            height: 56px;
+            text: root.placeholder;
+            font-size: 16px;
+            color: Theme.on-surface-variant;
+            vertical-alignment: center;
+        }
+
+        Rectangle {
+            x: 12px;
+            y: -8px;
+            height: 16px;
+            width: label-text.preferred-width + 8px;
+            background: root.backdrop;
+
+            label-text := Text {
+                x: 4px;
+                width: parent.width - 8px;
+                height: 16px;
+                text: root.label;
+                font-size: 12px;
+                color: Theme.on-surface-variant;
+                vertical-alignment: center;
+            }
+        }
+    }
+
+    if root.supporting != "": Text {
+        text: root.supporting;
+        font-size: 12px;
+        color: Theme.on-surface-variant;
+    }
+}
+
+// --- Cards and list items --------------------------------------------------
+
+export component TitleOptionCard inherits Rectangle {
+    in property <string> text;
+    in property <string> meta;
+    in property <bool> selected: false;
+    callback clicked();
+    callback copy-clicked();
+
+    border-radius: 20px;
+    background: root.selected ? Theme.secondary-container : Theme.surface-low;
+
+    animate background { duration: 250ms; }
+
+    // Card-level touch first so the copy button (later sibling) wins on its area.
+    TouchArea {
+        clicked => {
+            root.clicked();
+        }
+    }
+
+    HorizontalLayout {
+        padding-top: 16px;
+        padding-bottom: 16px;
+        padding-left: 16px;
+        padding-right: 8px;
+        spacing: 12px;
+
+        VerticalLayout {
+            alignment: center;
+
+            RadioIndicator {
+                selected: root.selected;
+            }
+        }
+
+        VerticalLayout {
+            horizontal-stretch: 1;
+            spacing: 4px;
+
+            Text {
+                text: root.text;
+                font-size: 16px;
+                color: root.selected ? Theme.on-secondary-container : Theme.on-surface;
+                wrap: word-wrap;
+            }
+
+            Text {
+                text: root.meta;
+                font-size: 12px;
+                color: root.selected ? Theme.on-secondary-container : Theme.on-surface-variant;
+            }
+        }
+
+        IconButton {
+            icon: Icons.copy;
+            tint: root.selected ? Theme.on-secondary-container : Theme.on-surface;
+            clicked => {
+                root.copy-clicked();
+            }
+        }
+    }
+}
+
+export component ListItemCard inherits Rectangle {
+    in property <image> icon;
+    in property <string> headline;
+    in property <string> meta;
+    in property <bool> show-copy: false;
+    in property <color> fill-color: Theme.surface-low;
+    callback clicked();
+    callback copy-clicked();
+
+    height: 64px;
+    border-radius: 16px;
+    background: root.fill-color;
+
+    animate background { duration: 250ms; }
+
+    TouchArea {
+        clicked => {
+            root.clicked();
+        }
+    }
+
+    HorizontalLayout {
+        padding-top: 8px;
+        padding-bottom: 8px;
+        padding-left: 16px;
+        padding-right: 16px;
+        spacing: 16px;
+
+        VerticalLayout {
+            alignment: center;
+
+            IconGlyph {
+                source: root.icon;
+                tint: Theme.primary;
+            }
+        }
+
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+
+            VerticalLayout {
+                Text {
+                    text: root.headline;
+                    font-size: 16px;
+                    color: Theme.on-surface;
+                }
+
+                Text {
+                    text: root.meta;
+                    font-size: 12px;
+                    color: Theme.on-surface-variant;
+                }
+            }
+        }
+
+        if root.show-copy: IconButton {
+            icon: Icons.copy;
+            clicked => {
+                root.copy-clicked();
+            }
+        }
+    }
+}
+
+export component SavedCard inherits Rectangle {
+    in property <string> title;
+    in property <string> meta;
+    in-out property <bool> saved: true;
+    callback bookmark-changed(bool);
+
+    border-radius: 20px;
+    background: Theme.surface-low;
+
+    animate background { duration: 250ms; }
+
+    HorizontalLayout {
+        padding-top: 12px;
+        padding-bottom: 12px;
+        padding-left: 12px;
+        padding-right: 4px;
+        spacing: 12px;
+
+        MediaArtwork {
+            width: 96px;
+            height: 56px;
+            corner-radius: 8px;
+            show-text: false;
+        }
+
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+
+            VerticalLayout {
+                Text {
+                    text: root.title;
+                    font-family: "Roboto Flex Expanded";
+                    font-size: 16px;
+                    font-weight: 500;
+                    color: Theme.on-surface;
+                }
+
+                Text {
+                    text: root.meta;
+                    font-size: 12px;
+                    color: Theme.on-surface-variant;
+                }
+            }
+        }
+
+        IconButton {
+            icon: Icons.bookmark;
+            tint: root.saved ? Theme.primary : Theme.on-surface-variant;
+            clicked => {
+                root.saved = !root.saved;
+                root.bookmark-changed(root.saved);
+            }
+        }
+    }
+}
+
+// Outlined panel used for the Description and Tags tab content.
+export component PanelCard inherits Rectangle {
+    border-radius: 20px;
+    border-width: 1px;
+    border-color: Theme.outline-variant;
+    background: Theme.surface;
+
+    animate background { duration: 250ms; }
+    animate border-color { duration: 250ms; }
+
+    VerticalLayout {
+        padding: 20px;
+        spacing: 16px;
+
+        @children
+    }
+}
+
+// --- App / navigation bars -------------------------------------------------
+
+export component TopAppBar inherits Rectangle {
+    in property <string> title;
+    in property <bool> show-back: false;
+    in property <bool> show-logo: false;
+    in property <image> trailing-icon;
+    in property <color> trailing-tint: Theme.on-surface-variant;
+    in property <bool> show-trailing: true;
+    in property <bool> show-theme-toggle: false;
+    callback back-clicked();
+    callback trailing-clicked();
+    callback theme-clicked();
+
+    height: 64px;
+    background: Theme.surface;
+
+    animate background { duration: 250ms; }
+
+    HorizontalLayout {
+        padding-top: 8px;
+        padding-bottom: 8px;
+        padding-left: root.show-back ? 4px : 16px;
+        padding-right: 4px;
+        spacing: 4px;
+
+        if root.show-back: IconButton {
+            icon: Icons.back;
+            tint: Theme.on-surface;
+            clicked => {
+                root.back-clicked();
+            }
+        }
+
+        if root.show-logo: VerticalLayout {
+            alignment: center;
+
+            Image {
+                width: 28px;
+                height: 28px;
+                source: @image-url("assets/logo-mark.svg");
+            }
+        }
+
+        Text {
+            horizontal-stretch: 1;
+            text: root.title;
+            font-family: "Roboto Flex Expanded";
+            font-size: 22px;
+            font-weight: 500;
+            color: Theme.on-surface;
+            vertical-alignment: center;
+        }
+
+        if root.show-trailing: IconButton {
+            icon: root.trailing-icon;
+            tint: root.trailing-tint;
+            clicked => {
+                root.trailing-clicked();
+            }
+        }
+
+        if root.show-theme-toggle: IconButton {
+            icon: Theme.dark ? Icons.sun : Icons.moon;
+            clicked => {
+                root.theme-clicked();
+            }
+        }
+    }
+}
+
+// Primary tabs (Titles / Description / Tags): 48dp row, 45dp label area,
+// 64x3dp indicator, 1dp divider.
+// Pill used by the results set switcher (Set 1 / Set 2 / Set 3).
+export component SetPill inherits Rectangle {
+    in property <string> text;
+    in property <bool> selected: false;
+    callback clicked();
+
+    height: 32px;
+    border-radius: 16px;
+    border-width: 1px;
+    border-color: root.selected ? transparent : Theme.outline;
+    background: root.selected ? Theme.primary : transparent;
+
+    animate background { duration: 180ms; }
+    animate border-color { duration: 180ms; }
+
+    HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 16px;
+        alignment: center;
+
+        Text {
+            text: root.text;
+            font-size: 14px;
+            font-weight: 500;
+            color: root.selected ? Theme.on-primary : Theme.on-surface-variant;
+            vertical-alignment: center;
+
+            animate color { duration: 180ms; }
+        }
+    }
+
+    TouchArea {
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
+// One generated tone package: tone tag, title, description, hashtags,
+// with per-package copy actions. Tapping the card selects it (drives the
+// desktop preview); the whole package is the unit of selection now.
+export component PackageCard inherits Rectangle {
+    in property <string> tone;
+    in property <string> title;
+    in property <string> description;
+    in property <string> hashtags-text;
+    in property <bool> selected: false;
+    callback clicked();
+    callback copy-title();
+    callback copy-package();
+
+    border-radius: 20px;
+    background: root.selected ? Theme.secondary-container : Theme.surface-low;
+
+    animate background { duration: 250ms; }
+
+    TouchArea {
+        clicked => {
+            root.clicked();
+        }
+    }
+
+    VerticalLayout {
+        padding: 16px;
+        spacing: 10px;
+
+        HorizontalLayout {
+            spacing: 8px;
+
+            Rectangle {
+                height: 24px;
+                border-radius: 12px;
+                background: Theme.primary-container;
+
+                animate background { duration: 250ms; }
+
+                HorizontalLayout {
+                    padding-left: 10px;
+                    padding-right: 10px;
+                    alignment: center;
+
+                    Text {
+                        text: root.tone;
+                        font-family: "Roboto Flex Expanded";
+                        font-size: 12px;
+                        font-weight: 600;
+                        color: Theme.on-primary-container;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+
+            Rectangle {
+                horizontal-stretch: 1;
+                background: transparent;
+            }
+        }
+
+        Text {
+            text: root.title;
+            font-family: "Roboto Flex Expanded";
+            font-size: 18px;
+            font-weight: 600;
+            color: root.selected ? Theme.on-secondary-container : Theme.on-surface;
+            wrap: word-wrap;
+
+            animate color { duration: 250ms; }
+        }
+
+        Text {
+            text: root.description;
+            font-size: 14px;
+            color: root.selected ? Theme.on-secondary-container : Theme.on-surface-variant;
+            wrap: word-wrap;
+
+            animate color { duration: 250ms; }
+        }
+
+        Text {
+            text: root.hashtags-text;
+            font-size: 13px;
+            font-weight: 500;
+            color: Theme.primary;
+            wrap: word-wrap;
+
+            animate color { duration: 250ms; }
+        }
+
+        HorizontalLayout {
+            spacing: 8px;
+
+            OutlinedButton {
+                has-icon: true;
+                icon: Icons.copy;
+                text: "Copy title";
+                clicked => {
+                    root.copy-title();
+                }
+            }
+
+            OutlinedButton {
+                has-icon: true;
+                icon: Icons.copy;
+                text: "Copy package";
+                clicked => {
+                    root.copy-package();
+                }
+            }
+
+            Rectangle {
+                horizontal-stretch: 1;
+                background: transparent;
+            }
+        }
+    }
+}
+
+component TabCell inherits Rectangle {
+    in property <string> label;
+    in property <bool> selected: false;
+    // Laid-out label geometry (actual text position/size within this cell),
+    // used to anchor the sliding indicator exactly under the rendered label.
+    out property <length> label-x: wrap.x + label-text.x;
+    out property <length> label-width: label-text.width;
+    callback clicked();
+
+    horizontal-stretch: 1;
+    background: transparent;
+
+    HorizontalLayout {
+        alignment: center;
+
+        wrap := VerticalLayout {
+            alignment: center;
+
+            label-text := Text {
+                text: root.label;
+                font-size: 14px;
+                font-weight: 500;
+                color: root.selected ? Theme.primary : Theme.on-surface-variant;
+
+                animate color { duration: 180ms; }
+            }
+        }
+    }
+
+    TouchArea {
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
+export component PrimaryTabs inherits VerticalLayout {
+    in-out property <int> selected: 0;
+
+    spacing: 0px;
+
+    Rectangle {
+        height: 48px;
+
+        HorizontalLayout {
+            spacing: 0px;
+
+            tab-titles := TabCell {
+                label: "Titles";
+                selected: root.selected == 0;
+                clicked => {
+                    root.selected = 0;
+                }
+            }
+
+            tab-description := TabCell {
+                label: "Description";
+                selected: root.selected == 1;
+                clicked => {
+                    root.selected = 1;
+                }
+            }
+
+            tab-tags := TabCell {
+                label: "Tags";
+                selected: root.selected == 2;
+                clicked => {
+                    root.selected = 2;
+                }
+            }
+        }
+
+        // Sliding indicator: width tracks the active label's text width.
+        Rectangle {
+            width: root.selected == 0 ? tab-titles.label-width : root.selected == 1 ? tab-description.label-width : tab-tags.label-width;
+            height: 3px;
+            border-radius: 2px;
+            background: Theme.primary;
+            y: 45px;
+            x: root.selected == 0 ? tab-titles.x + tab-titles.label-x : root.selected == 1 ? tab-description.x + tab-description.label-x : tab-tags.x + tab-tags.label-x;
+
+            animate x { duration: 300ms; easing: ease-in-out; }
+            animate width { duration: 300ms; easing: ease-in-out; }
+            animate background { duration: 250ms; }
+        }
+    }
+
+    Rectangle {
+        height: 1px;
+        background: Theme.outline-variant;
+    }
+}
+
+component NavDestination inherits Rectangle {
+    in property <image> icon;
+    in property <string> label;
+    in property <bool> selected: false;
+    callback clicked();
+
+    // Hug height: in the rail column this stops destinations from
+    // absorbing the free space and spreading far apart.
+    vertical-stretch: 0;
+    background: transparent;
+
+    VerticalLayout {
+        spacing: 4px;
+
+        HorizontalLayout {
+            alignment: center;
+            height: 32px;
+
+            Rectangle {
+                width: 56px;
+                height: 32px;
+                border-radius: 16px;
+                background: root.selected ? Theme.secondary-container : transparent;
+
+                animate background { duration: 180ms; }
+
+                IconGlyph {
+                    x: 16px;
+                    y: 4px;
+                    source: root.icon;
+                    tint: root.selected ? Theme.on-secondary-container : Theme.on-surface-variant;
+                }
+            }
+        }
+
+        Text {
+            text: root.label;
+            font-size: 12px;
+            font-weight: 500;
+            color: root.selected ? Theme.on-surface : Theme.on-surface-variant;
+            horizontal-alignment: center;
+        }
+    }
+
+    TouchArea {
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
+// Compact bottom navigation bar (80dp, 3 destinations).
+export component NavigationBar inherits Rectangle {
+    in-out property <int> selected: 0;
+
+    height: 80px;
+    background: Theme.surface-container;
+
+    animate background { duration: 250ms; }
+
+    HorizontalLayout {
+        padding-top: 12px;
+        padding-bottom: 16px;
+        padding-left: 8px;
+        padding-right: 8px;
+        spacing: 8px;
+
+        NavDestination {
+            horizontal-stretch: 1;
+            icon: Icons.spark;
+            label: "Create";
+            selected: root.selected == 0;
+            clicked => {
+                root.selected = 0;
+            }
+        }
+
+        NavDestination {
+            horizontal-stretch: 1;
+            icon: Icons.library;
+            label: "Library";
+            selected: root.selected == 1;
+            clicked => {
+                root.selected = 1;
+            }
+        }
+
+        NavDestination {
+            horizontal-stretch: 1;
+            icon: Icons.history;
+            label: "History";
+            selected: root.selected == 2;
+            clicked => {
+                root.selected = 2;
+            }
+        }
+    }
+}
+
+// Medium/expanded navigation rail (80dp) with FAB.
+export component NavigationRail inherits Rectangle {
+    in-out property <int> selected: 0;
+    callback new-idea();
+    callback theme-clicked();
+
+    width: 80px;
+    background: Theme.surface-container;
+
+    animate background { duration: 250ms; }
+
+    VerticalLayout {
+        alignment: start;
+        padding-top: 12px;
+        spacing: 12px;
+
+        HorizontalLayout {
+            alignment: center;
+            vertical-stretch: 0;
+
+            Rectangle {
+                width: 56px;
+                height: 56px;
+                border-radius: 16px;
+                background: Theme.primary-container;
+
+                IconGlyph {
+                    x: 16px;
+                    y: 16px;
+                    source: Icons.add;
+                    tint: Theme.on-primary-container;
+                }
+
+                TouchArea {
+                    clicked => {
+                        root.new-idea();
+                    }
+                }
+            }
+        }
+
+        NavDestination {
+            icon: Icons.spark;
+            label: "Create";
+            selected: root.selected == 0;
+            clicked => {
+                root.selected = 0;
+            }
+        }
+
+        NavDestination {
+            icon: Icons.library;
+            label: "Library";
+            selected: root.selected == 1;
+            clicked => {
+                root.selected = 1;
+            }
+        }
+
+        NavDestination {
+            icon: Icons.history;
+            label: "History";
+            selected: root.selected == 2;
+            clicked => {
+                root.selected = 2;
+            }
+        }
+
+        Rectangle {
+            vertical-stretch: 1;
+            background: transparent;
+        }
+
+        HorizontalLayout {
+            alignment: center;
+            vertical-stretch: 0;
+
+            IconButton {
+                icon: Theme.dark ? Icons.sun : Icons.moon;
+                clicked => {
+                    root.theme-clicked();
+                }
+            }
+        }
+
+        Rectangle {
+            height: 12px;
+            background: transparent;
+        }
+    }
+}
+
+// Inverse snackbar (48dp).
+export component Snackbar inherits Rectangle {
+    in property <string> text;
+
+    height: 48px;
+    border-radius: 12px;
+    background: Theme.inverse-surface;
+
+    animate background { duration: 250ms; }
+
+    HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 16px;
+
+        Text {
+            text: root.text;
+            font-size: 14px;
+            color: Theme.inverse-on-surface;
+            vertical-alignment: center;
+        }
+    }
+}

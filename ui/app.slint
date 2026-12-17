@@ -1,0 +1,1024 @@
+import { ScrollView, ListView } from "std-widgets.slint";
+
+// Embedded Roboto Flex instances (from the variable font): normal width
+// for body/labels, expanded width (wdth=125) for headings/display text.
+import "assets/fonts/roboto-flex-400.ttf";
+import "assets/fonts/roboto-flex-500.ttf";
+import "assets/fonts/roboto-flex-expanded-500.ttf";
+import "assets/fonts/roboto-flex-expanded-600.ttf";
+
+// Re-exported so Rust can set Monet seeds on the Theme global (Android).
+export { Theme }
+import { Theme, ThemePreference, Icons } from "theme.slint";
+import {
+    FilledButton,
+    TonalButton,
+    FilterChip,
+    TagChip,
+    SegmentedButton,
+    MediaArtwork,
+    IconGlyph,
+    SetPill,
+    TopicSummaryCard,
+    OutlinedTextField,
+    TitleOptionCard,
+    ListItemCard,
+    SavedCard,
+    PanelCard,
+    PackageCard,
+    TopAppBar,
+    NavigationBar,
+    NavigationRail,
+    Snackbar,
+} from "components.slint";
+
+// One generated tone package as shown in the results list.
+export struct PackageRow {
+    tone: string,
+    title: string,
+    description: string,
+    hashtags-text: string,
+}
+
+// --- Feature forms ---------------------------------------------------------
+
+component CreateForm inherits VerticalLayout {
+    in-out property <string> topic-text;
+    in-out property <int> topic-type: 1;
+    in-out property <int> video-angle: 0;
+    in property <bool> show-artwork: true;
+    in property <color> backdrop: Theme.surface;
+    in property <color> recent-fill: Theme.surface-low;
+    in-out property <int> mood: 0;
+    callback generate-requested();
+
+    alignment: start;
+    spacing: 16px;
+
+    if root.show-artwork: MediaArtwork {
+        height: 128px;
+        eyebrow: "YOUR NEXT UPLOAD";
+        headline: "Titles. Story. Reach.";
+        mood: root.mood;
+        mood-label: root.mood == 0 ? "Space mystery" : root.mood == 1 ? "Golden hour" : "Neon city";
+        tapped => {
+            root.mood = Math.mod(root.mood + 1, 3);
+        }
+    }
+
+    SegmentedButton {
+        selected <=> root.topic-type;
+    }
+
+    OutlinedTextField {
+        text <=> root.topic-text;
+        label: "Song or film";
+        placeholder: "e.g. Interstellar or “Yellow”";
+        supporting: "Title, artist, or film name";
+        backdrop: root.backdrop;
+    }
+
+    VerticalLayout {
+        spacing: 8px;
+
+        Text {
+            text: "Video angle";
+            font-family: "Roboto Flex Expanded";
+            font-size: 14px;
+            font-weight: 500;
+            color: Theme.on-surface;
+        }
+
+        HorizontalLayout {
+            spacing: 8px;
+
+            FilterChip {
+                text: "Explainer";
+                selected: root.video-angle == 0;
+                clicked => {
+                    root.video-angle = 0;
+                }
+            }
+
+            FilterChip {
+                text: "Review";
+                selected: root.video-angle == 1;
+                clicked => {
+                    root.video-angle = 1;
+                }
+            }
+
+            FilterChip {
+                text: "Theory";
+                selected: root.video-angle == 2;
+                clicked => {
+                    root.video-angle = 2;
+                }
+            }
+
+            Rectangle {
+                horizontal-stretch: 1;
+                background: transparent;
+            }
+        }
+    }
+
+    FilledButton {
+        button-height: 56px;
+        has-icon: true;
+        icon: Icons.spark;
+        text: "Generate ideas";
+        clicked => {
+            root.generate-requested();
+        }
+    }
+
+    VerticalLayout {
+        spacing: 12px;
+
+        Text {
+            text: "Pick up where you left off";
+            font-family: "Roboto Flex Expanded";
+            font-size: 14px;
+            font-weight: 500;
+            color: Theme.on-surface;
+        }
+
+        ListItemCard {
+            icon: Icons.music;
+            headline: "Yellow";
+            meta: "Song • Coldplay";
+            fill-color: root.recent-fill;
+            clicked => {
+                root.topic-text = "Yellow";
+                root.topic-type = 0;
+            }
+        }
+
+        ListItemCard {
+            icon: Icons.movie;
+            headline: "Dune: Part Two";
+            meta: "Film • Review";
+            fill-color: root.recent-fill;
+            clicked => {
+                root.topic-text = "Dune: Part Two";
+                root.topic-type = 1;
+            }
+        }
+    }
+}
+
+component ResultsContent inherits VerticalLayout {
+    in property <string> pkg-topic;
+    in property <string> pkg-meta;
+    in property <bool> show-summary: true;
+    in property <string> pkg-meta-upper;
+    in property <bool> hero: false;
+    in-out property <int> mood: 0;
+    in property <[PackageRow]> packages;
+    in-out property <int> selected-package: 0;
+    callback edit-requested();
+    callback copy-requested(string, string);
+    callback select-set(int);
+
+    vertical-stretch: 1;
+    spacing: 12px;
+
+    if root.show-summary && root.hero: Rectangle {
+        height: 132px;
+        border-radius: 20px;
+        clip: true;
+
+        MediaArtwork {
+            width: 100%;
+            height: 132px;
+            corner-radius: 20px;
+            mood: root.mood;
+            eyebrow: root.pkg-meta-upper;
+            headline: root.pkg-topic;
+        }
+
+        Rectangle {
+            x: parent.width - 52px;
+            y: 12px;
+            width: 40px;
+            height: 40px;
+            border-radius: 20px;
+            background: Theme.surface.with-alpha(0.9);
+
+            animate background { duration: 250ms; }
+
+            IconGlyph {
+                x: 8px;
+                y: 8px;
+                source: Icons.edit;
+                tint: Theme.on-surface;
+            }
+
+            TouchArea {
+                clicked => {
+                    root.edit-requested();
+                }
+            }
+        }
+    }
+
+    if root.show-summary && !root.hero: TopicSummaryCard {
+        title: root.pkg-topic;
+        meta: root.pkg-meta;
+        edit-clicked => {
+            root.edit-requested();
+        }
+    }
+
+    ListView {
+        vertical-stretch: 1;
+
+        for pkg[idx] in root.packages: VerticalLayout {
+            spacing: 12px;
+
+            PackageCard {
+                tone: pkg.tone;
+                title: pkg.title;
+                description: pkg.description;
+                hashtags-text: pkg.hashtags-text;
+                selected: root.selected-package == idx;
+                clicked => {
+                    root.selected-package = idx;
+                    root.select-set(idx);
+                }
+                copy-title => {
+                    root.copy-requested(pkg.title, "Title copied");
+                }
+                copy-package => {
+                    root.copy-requested(pkg.title + "\n\n" + pkg.description + "\n\n" + pkg.hashtags-text, "Package copied");
+                }
+            }
+
+            Rectangle {
+                height: 12px;
+                background: transparent;
+            }
+        }
+    }
+}
+
+component LibraryContent inherits VerticalLayout {
+    callback show-message(string);
+
+    alignment: start;
+    spacing: 16px;
+
+    Text {
+        text: "Saved packages";
+        font-family: "Roboto Flex Expanded";
+        font-size: 14px;
+        font-weight: 500;
+        color: Theme.on-surface;
+    }
+
+    VerticalLayout {
+        spacing: 12px;
+
+        SavedCard {
+            title: "Interstellar";
+            meta: "Film • Explainer • 3 titles";
+            bookmark-changed(s) => {
+                root.show-message(s ? "Saved to Library" : "Removed from Library");
+            }
+        }
+
+        SavedCard {
+            title: "Yellow";
+            meta: "Song • Coldplay • 3 titles";
+            bookmark-changed(s) => {
+                root.show-message(s ? "Saved to Library" : "Removed from Library");
+            }
+        }
+
+        SavedCard {
+            title: "Dune: Part Two";
+            meta: "Film • Review • 2 titles";
+            bookmark-changed(s) => {
+                root.show-message(s ? "Saved to Library" : "Removed from Library");
+            }
+        }
+
+        SavedCard {
+            title: "Spirited Away";
+            meta: "Film • Explainer • 4 titles";
+            bookmark-changed(s) => {
+                root.show-message(s ? "Saved to Library" : "Removed from Library");
+            }
+        }
+    }
+}
+
+component HistoryContent inherits VerticalLayout {
+    callback copy-requested(string, string);
+
+    alignment: start;
+    spacing: 16px;
+
+    Text {
+        text: "Today";
+        font-family: "Roboto Flex Expanded";
+        font-size: 14px;
+        font-weight: 500;
+        color: Theme.on-surface;
+    }
+
+    VerticalLayout {
+        spacing: 12px;
+
+        ListItemCard {
+            icon: Icons.movie;
+            headline: "Interstellar";
+            meta: "Film • Explainer • 3 titles • 2h ago";
+            show-copy: true;
+            copy-clicked => {
+                root.copy-requested("Interstellar", "Copied");
+            }
+        }
+
+        ListItemCard {
+            icon: Icons.music;
+            headline: "Yellow";
+            meta: "Song • Coldplay • 3 titles • 5h ago";
+            show-copy: true;
+            copy-clicked => {
+                root.copy-requested("Yellow", "Copied");
+            }
+        }
+    }
+
+    Text {
+        text: "Yesterday";
+        font-family: "Roboto Flex Expanded";
+        font-size: 14px;
+        font-weight: 500;
+        color: Theme.on-surface;
+    }
+
+    VerticalLayout {
+        spacing: 12px;
+
+        ListItemCard {
+            icon: Icons.movie;
+            headline: "Dune: Part Two";
+            meta: "Film • Review • 2 titles";
+            show-copy: true;
+            copy-clicked => {
+                root.copy-requested("Dune: Part Two", "Copied");
+            }
+        }
+
+        ListItemCard {
+            icon: Icons.movie;
+            headline: "Spirited Away";
+            meta: "Film • Explainer • 4 titles";
+            show-copy: true;
+            copy-clicked => {
+                root.copy-requested("Spirited Away", "Copied");
+            }
+        }
+    }
+}
+
+component PreviewPane inherits VerticalLayout {
+    in property <string> pkg-topic;
+    in property <string> pkg-topic-upper;
+    in property <string> title;
+    in property <string> description;
+    in property <string> hashtags-text;
+
+    alignment: start;
+    spacing: 16px;
+
+    Text {
+        text: "YouTube preview";
+        font-family: "Roboto Flex Expanded";
+        font-size: 16px;
+        font-weight: 500;
+        color: Theme.on-surface;
+    }
+
+    Rectangle {
+        border-radius: 16px;
+        border-width: 1px;
+        border-color: Theme.outline-variant;
+        background: Theme.surface;
+
+        VerticalLayout {
+            spacing: 0px;
+
+            MediaArtwork {
+                height: 189px;
+                corner-radius: 16px;
+                eyebrow: "FILM BREAKDOWN";
+                headline: root.pkg-topic-upper;
+            }
+
+            HorizontalLayout {
+                padding: 12px;
+                spacing: 12px;
+
+                VerticalLayout {
+                    alignment: center;
+
+                    Rectangle {
+                        width: 36px;
+                        height: 36px;
+                        border-radius: 18px;
+                        background: Theme.primary-container;
+
+                        Image {
+                            x: 6px;
+                            y: 6px;
+                            width: 24px;
+                            height: 24px;
+                            source: @image-url("assets/logo-mark.svg");
+                        }
+                    }
+                }
+
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 2px;
+
+                    Text {
+                        text: root.title;
+                        font-size: 14px;
+                        font-weight: 500;
+                        color: Theme.on-surface;
+                        wrap: word-wrap;
+                    }
+
+                    Text {
+                        text: "Your channel • Preview";
+                        font-size: 12px;
+                        color: Theme.on-surface-variant;
+                    }
+                }
+            }
+        }
+    }
+
+    Text {
+        text: root.description;
+        font-size: 14px;
+        color: Theme.on-surface;
+        wrap: word-wrap;
+    }
+
+    Text {
+        text: root.hashtags-text;
+        font-size: 14px;
+        font-weight: 500;
+        color: Theme.primary;
+        wrap: word-wrap;
+    }
+}
+
+// --- App window ------------------------------------------------------------
+
+export component AppWindow inherits Window {
+    preferred-width: 1200px;
+    preferred-height: 800px;
+    min-width: 360px;
+    min-height: 520px;
+    title: "IdeaBox";
+    icon: @image-url("assets/app-icon.svg");
+    background: Theme.surface;
+    default-font-family: "Roboto Flex";
+
+    // Navigation / flow state (Slint-owned).
+    in-out property <int> destination: 0;   // 0 Create, 1 Library, 2 History
+    in-out property <bool> show-results: false;
+    in-out property <bool> saved-package: false;
+    in-out property <string> topic-text: "";
+    in-out property <int> topic-type: 1;    // 0 Song, 1 Film
+    in-out property <int> video-angle: 0;   // 0 Explainer, 1 Review, 2 Theory
+
+    // Generated package (set from Rust on generate).
+    in-out property <string> pkg-topic: "";
+    in-out property <string> pkg-topic-upper: "";
+    in-out property <string> pkg-meta: "";
+    in-out property <string> pkg-title: "";
+    in-out property <string> description: "";
+    in-out property <int> description-len: 0;
+    in-out property <[string]> hashtags;
+    in-out property <int> hashtag-count: 0;
+    in-out property <string> hashtags-text: "";
+    in-out property <bool> has-package: false;
+    in-out property <bool> package-loading: false;
+    in-out property <int> mood: 0;
+    in-out property <string> pkg-meta-upper: "";
+    in-out property <[PackageRow]> packages;
+    in-out property <int> selected-package: 0;
+
+    // Snackbar state.
+    in-out property <string> snackbar-text: "";
+    in-out property <bool> snackbar-visible: false;
+
+    // Android status-bar inset (set from Rust at startup; 0 elsewhere).
+    in-out property <length> top-inset: 0px;
+
+    callback generate(string, int, int, int);
+    callback copy-text(string);
+    callback select-set(int);
+
+    Timer {
+        interval: 2500ms;
+        running: root.snackbar-visible;
+        triggered => {
+            root.snackbar-visible = false;
+        }
+    }
+
+    function cycle-theme() {
+        if (Theme.preference == ThemePreference.system) {
+            Theme.preference = ThemePreference.light;
+        } else if (Theme.preference == ThemePreference.light) {
+            Theme.preference = ThemePreference.dark;
+        } else {
+            Theme.preference = ThemePreference.system;
+        }
+    }
+
+    function show-snackbar(msg: string) {
+        root.snackbar-text = msg;
+        root.snackbar-visible = true;
+    }
+
+    function package-text() -> string {
+        return "\{root.pkg-topic}\n\n\{root.pkg-title}\n\n\{root.description}\n\n\{root.hashtags-text}";
+    }
+
+    function do-generate() {
+        if (root.topic-text == "") {
+            root.show-snackbar("Enter a song or film first");
+            return;
+        }
+        root.generate(root.topic-text, root.topic-type, root.video-angle, root.mood);
+        root.selected-package = 0;
+        root.package-loading = true;
+        root.destination = 0;
+        root.show-results = true;
+    }
+
+    function on-trailing() {
+        if (root.destination == 1) {
+            root.topic-text = "";
+            root.show-results = false;
+            root.destination = 0;
+        } else if (root.destination == 2) {
+            root.show-snackbar("History editing is coming soon");
+        } else if (root.show-results) {
+            root.saved-package = !root.saved-package;
+            root.show-snackbar(root.saved-package ? "Saved to Library" : "Removed from Library");
+        } else {
+            root.destination = 2;
+        }
+    }
+
+    function on-copy(text: string, msg: string) {
+        root.copy-text(text);
+        root.show-snackbar(msg);
+    }
+
+    HorizontalLayout {
+        x: 0px;
+        y: 0px;
+        width: root.width;
+        height: root.height;
+        spacing: 0px;
+
+        if root.width >= 600px: NavigationRail {
+            selected <=> root.destination;
+            new-idea => {
+                root.topic-text = "";
+                root.show-results = false;
+                root.destination = 0;
+            }
+            theme-clicked => {
+                root.cycle-theme();
+            }
+        }
+
+        VerticalLayout {
+            padding-top: root.top-inset;
+            spacing: 0px;
+
+            if root.width < 600px: TopAppBar {
+                title: root.destination == 1 ? "Library" : root.destination == 2 ? "History" : (root.show-results ? "Your package" : "IdeaBox");
+                show-logo: root.destination == 0 && !root.show-results;
+                show-back: root.destination == 0 && root.show-results;
+                trailing-icon: root.destination == 1 ? Icons.add : root.destination == 2 ? Icons.edit : (root.show-results ? Icons.bookmark : Icons.history);
+                trailing-tint: root.destination == 0 && root.show-results && root.saved-package ? Theme.primary : Theme.on-surface-variant;
+                show-theme-toggle: root.destination == 0 && !root.show-results;
+                back-clicked => {
+                    root.show-results = false;
+                }
+                trailing-clicked => {
+                    root.on-trailing();
+                }
+                theme-clicked => {
+                    root.cycle-theme();
+                }
+            }
+
+            // Compact Create (input)
+            if root.width < 600px && root.destination == 0 && !root.show-results: ScrollView {
+                opacity: 0;
+                animate opacity { duration: 240ms; easing: ease-out; }
+                init => {
+                    self.opacity = 1;
+                }
+
+                VerticalLayout {
+                    alignment: start;
+                    padding-left: 16px;
+                    padding-right: 16px;
+                    padding-bottom: 16px;
+
+                    CreateForm {
+                        topic-text <=> root.topic-text;
+                                mood <=> root.mood;
+                        topic-type <=> root.topic-type;
+                        video-angle <=> root.video-angle;
+                        generate-requested => {
+                            root.do-generate();
+                        }
+                    }
+                }
+            }
+
+            // Compact Create (results)
+            if root.width < 600px && root.destination == 0 && root.show-results: VerticalLayout {
+                opacity: 0;
+                animate opacity { duration: 240ms; easing: ease-out; }
+                init => {
+                    self.opacity = 1;
+                }
+
+                padding-left: 16px;
+                padding-right: 16px;
+                padding-bottom: 16px;
+                spacing: 12px;
+
+                if root.package-loading && !root.has-package: VerticalLayout {
+                    alignment: center;
+                    spacing: 8px;
+
+                    Text {
+                        text: "Generating your package…";
+                        font-family: "Roboto Flex Expanded";
+                        font-size: 16px;
+                        font-weight: 600;
+                        color: Theme.on-surface;
+                        horizontal-alignment: center;
+                    }
+
+                    Text {
+                        text: "Titles, description and hashtags are on the way.";
+                        font-size: 12px;
+                        color: Theme.on-surface-variant;
+                        horizontal-alignment: center;
+                    }
+                }
+
+                if !(root.package-loading && !root.has-package): ResultsContent {
+                    hero: true;
+                    pkg-topic: root.pkg-topic;
+                    pkg-meta: root.pkg-meta;
+                    pkg-meta-upper: root.pkg-meta-upper;
+                    mood <=> root.mood;
+                    packages: root.packages;
+                    selected-package <=> root.selected-package;
+                    edit-requested => {
+                        root.show-results = false;
+                    }
+                    copy-requested(t, m) => {
+                        root.on-copy(t, m);
+                    }
+                    select-set(i) => {
+                        root.select-set(i);
+                    }
+                }
+
+                HorizontalLayout {
+                    spacing: 8px;
+
+                    TonalButton {
+                        horizontal-stretch: 1;
+                        has-icon: true;
+                        icon: Icons.refresh;
+                        text: "Regenerate";
+                        clicked => {
+                            root.do-generate();
+                        }
+                    }
+
+                    FilledButton {
+                        horizontal-stretch: 1;
+                        has-icon: true;
+                        icon: Icons.copy;
+                        text: "Copy all";
+                        clicked => {
+                            root.on-copy(root.package-text(), "Package copied");
+                        }
+                    }
+                }
+            }
+
+            // Compact Library
+            if root.width < 600px && root.destination == 1: ScrollView {
+                opacity: 0;
+                animate opacity { duration: 240ms; easing: ease-out; }
+                init => {
+                    self.opacity = 1;
+                }
+
+                VerticalLayout {
+                    alignment: start;
+                    padding-left: 16px;
+                    padding-right: 16px;
+                    padding-bottom: 16px;
+
+                    LibraryContent {
+                        show-message(m) => {
+                            root.show-snackbar(m);
+                        }
+                    }
+                }
+            }
+
+            // Compact History
+            if root.width < 600px && root.destination == 2: ScrollView {
+                opacity: 0;
+                animate opacity { duration: 240ms; easing: ease-out; }
+                init => {
+                    self.opacity = 1;
+                }
+
+                VerticalLayout {
+                    alignment: start;
+                    padding-left: 16px;
+                    padding-right: 16px;
+                    padding-bottom: 16px;
+
+                    HistoryContent {
+                        copy-requested(t, m) => {
+                            root.on-copy(t, m);
+                        }
+                    }
+                }
+            }
+
+            // Expanded Create workspace (rail + panes)
+            if root.width >= 600px && root.destination == 0: HorizontalLayout {
+                opacity: 0;
+                animate opacity { duration: 240ms; easing: ease-out; }
+                init => {
+                    self.opacity = 1;
+                }
+
+                padding: 24px;
+                spacing: 24px;
+
+                Rectangle {
+                    width: 360px;
+                    background: Theme.surface-low;
+
+                    ScrollView {
+                        VerticalLayout {
+                            alignment: start;
+                            padding: 24px;
+                            spacing: 16px;
+
+                            HorizontalLayout {
+                                spacing: 8px;
+
+                                VerticalLayout {
+                                    alignment: center;
+
+                                    Image {
+                                        width: 28px;
+                                        height: 28px;
+                                        source: @image-url("assets/logo-mark.svg");
+                                    }
+                                }
+
+                                Text {
+                                    text: "IdeaBox";
+                                    font-family: "Roboto Flex Expanded";
+                                    font-size: 22px;
+                                    font-weight: 500;
+                                    color: Theme.on-surface;
+                                    vertical-alignment: center;
+                                }
+                            }
+
+                            CreateForm {
+                                show-artwork: false;
+                                backdrop: Theme.surface-low;
+                                recent-fill: Theme.surface-container;
+                                topic-text <=> root.topic-text;
+                                mood <=> root.mood;
+                                topic-type <=> root.topic-type;
+                                video-angle <=> root.video-angle;
+                                generate-requested => {
+                                    root.do-generate();
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if root.has-package: VerticalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 16px;
+
+                    HorizontalLayout {
+                        spacing: 8px;
+
+                        Text {
+                            horizontal-stretch: 1;
+                            text: "Your package";
+                            font-family: "Roboto Flex Expanded";
+                            font-size: 24px;
+                            font-weight: 600;
+                            color: Theme.on-surface;
+                            vertical-alignment: center;
+                        }
+
+                        TonalButton {
+                            has-icon: true;
+                            icon: Icons.refresh;
+                            text: "Regenerate";
+                            clicked => {
+                                root.do-generate();
+                            }
+                        }
+
+                        FilledButton {
+                            has-icon: true;
+                            icon: Icons.copy;
+                            text: "Copy all";
+                            clicked => {
+                                root.on-copy(root.package-text(), "Package copied");
+                            }
+                        }
+                    }
+
+                    ResultsContent {
+                        show-summary: false;
+                        pkg-topic: root.pkg-topic;
+                        pkg-meta: root.pkg-meta;
+                        pkg-meta-upper: root.pkg-meta-upper;
+                        mood <=> root.mood;
+                        packages: root.packages;
+                        selected-package <=> root.selected-package;
+                        copy-requested(t, m) => {
+                            root.on-copy(t, m);
+                        }
+                        select-set(i) => {
+                            root.select-set(i);
+                        }
+                    }
+                }
+
+                if !root.has-package: Rectangle {
+                    horizontal-stretch: 1;
+                    border-radius: 16px;
+                    background: Theme.surface-low;
+
+                    VerticalLayout {
+                        alignment: center;
+                        spacing: 16px;
+
+                        MediaArtwork {
+                            width: 336px;
+                            height: 180px;
+                            corner-radius: 16px;
+                            mood: root.mood;
+                            eyebrow: "YOUR NEXT PACKAGE";
+                            headline: "Made to be clicked";
+                        }
+
+                        Text {
+                            text: "Your package will appear here";
+                            font-family: "Roboto Flex Expanded";
+                            font-size: 16px;
+                            font-weight: 600;
+                            color: Theme.on-surface;
+                            horizontal-alignment: center;
+                        }
+
+                        Text {
+                            text: "Generate ideas to see titles, a description and hashtags.";
+                            font-size: 12px;
+                            color: Theme.on-surface-variant;
+                            horizontal-alignment: center;
+                        }
+                    }
+                }
+
+                if root.has-package && root.width >= 840px: ScrollView {
+                    width: 336px;
+
+                    PreviewPane {
+                        pkg-topic: root.pkg-topic;
+                        pkg-topic-upper: root.pkg-topic-upper;
+                        title: root.pkg-title;
+                        description: root.description;
+                        hashtags-text: root.hashtags-text;
+                    }
+                }
+            }
+
+            // Expanded Library
+            if root.width >= 600px && root.destination == 1: ScrollView {
+                opacity: 0;
+                animate opacity { duration: 240ms; easing: ease-out; }
+                init => {
+                    self.opacity = 1;
+                }
+
+                HorizontalLayout {
+                    padding-top: 24px;
+                    padding-bottom: 24px;
+
+                    Rectangle {
+                        horizontal-stretch: 1;
+                        background: transparent;
+                    }
+
+                    VerticalLayout {
+                        width: min(760px, root.width - 176px);
+
+                        LibraryContent {
+                            show-message(m) => {
+                                root.show-snackbar(m);
+                            }
+                        }
+                    }
+
+                    Rectangle {
+                        horizontal-stretch: 1;
+                        background: transparent;
+                    }
+                }
+            }
+
+            // Expanded History
+            if root.width >= 600px && root.destination == 2: ScrollView {
+                opacity: 0;
+                animate opacity { duration: 240ms; easing: ease-out; }
+                init => {
+                    self.opacity = 1;
+                }
+
+                HorizontalLayout {
+                    padding-top: 24px;
+                    padding-bottom: 24px;
+
+                    Rectangle {
+                        horizontal-stretch: 1;
+                        background: transparent;
+                    }
+
+                    VerticalLayout {
+                        width: min(760px, root.width - 176px);
+
+                        HistoryContent {
+                            copy-requested(t, m) => {
+                                root.on-copy(t, m);
+                            }
+                        }
+                    }
+
+                    Rectangle {
+                        horizontal-stretch: 1;
+                        background: transparent;
+                    }
+                }
+            }
+
+            if root.width < 600px: NavigationBar {
+                selected <=> root.destination;
+            }
+        }
+    }
+
+    Snackbar {
+        x: 16px;
+        y: root.height - (root.width >= 600px ? 64px : 144px) + (root.snackbar-visible ? 0px : 8px);
+        width: min(361px, root.width - 32px);
+        text: root.snackbar-text;
+        opacity: root.snackbar-visible ? 1.0 : 0.0;
+        animate opacity { duration: 200ms; easing: ease-out; }
+        animate y { duration: 200ms; easing: ease-out; }
+    }
+}
