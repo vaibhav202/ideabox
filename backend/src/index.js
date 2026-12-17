@@ -256,63 +256,95 @@ async function youtubeError(resp) {
   return json({ error: "youtube_upstream", status: resp.status, reason, detail }, 502);
 }
 
+const SEARCH_STOP_WORDS = new Set([
+  "a", "an", "the", "and", "or", "for", "to", "of", "in", "on", "with", "about",
+  "how", "why", "what", "who", "that", "this", "these", "those", "is", "are",
+  "was", "were", "be", "been", "being", "i", "you", "he", "she", "it", "we",
+  "they", "my", "your", "his", "her", "its", "our", "their", "want", "wants",
+  "like", "just", "really", "very", "can", "could", "should", "would", "will",
+  "make", "making", "video", "videos", "youtube", "channel", "creator",
+  "creators", "people", "someone", "anyone", "everything", "something",
+]);
+
+// The topic can be a full paragraph prompt; YouTube search works better
+// with a handful of distinctive keywords.
+function searchQuery(topic, type) {
+  const words = topic.toLowerCase().match(/[a-z0-9][a-z0-9'’+-]*/g) || [];
+  const kept = [];
+  for (const w of words) {
+    if (SEARCH_STOP_WORDS.has(w) || kept.includes(w)) continue;
+    kept.push(w);
+    if (kept.length === 8) break;
+  }
+  const base = kept.length >= 2 ? kept.join(" ") : topic.slice(0, 80);
+  return base + (type === "song" ? " song" : type === "film" ? " film" : "");
+}
+
 async function handleSearch(env, body) {
-  const topic = String(body.topic || "").trim().slice(0, 80);
+  const topic = String(body.topic || "").trim().slice(0, 600);
   const type = body.type === "song" || body.type === "film" ? body.type : "topic";
   if (!topic) return json({ error: "topic_required" }, 400);
-  if (!env.YOUTUBE_API_KEY) return json({ error: "server_misconfigured" }, 503);
   if (!env.GROQ_API_KEY) return json({ error: "server_misconfigured" }, 503);
 
-  const cacheKey = `ideas:v3:${type}:${topic.toLowerCase()}`;
+  const cacheKey = `ideas:v4:${type}:${topic.toLowerCase()}`;
   if (env.CACHE) {
     const hit = await env.CACHE.get(cacheKey, { type: "json" });
     if (hit) return json({ ...hit, source: "cache" });
   }
 
-  // One search.list call costs 100 quota units. Use its snippet thumbnails
-  // directly; a second videos.list call adds latency/quota without helping
-  // the user choose an idea.
-  const q = encodeURIComponent(topic + (type === "song" ? " song" : type === "film" ? " film" : ""));
-  const sResp = await fetch(
-    `https://www.googleapis.com/youtube/v3/search?part=snippet&type=video&maxResults=20&q=${q}&key=${env.YOUTUBE_API_KEY}`
-  );
-  if (!sResp.ok) return youtubeError(sResp);
-  const sData = await sResp.json();
-  const vids = (sData.items || [])
-    .map((item) => {
-      const videoId = item.id?.videoId;
-      const snippet = item.snippet || {};
-      const thumbs = snippet.thumbnails || {};
-      return {
-        videoId,
-        title: String(snippet.title || "").trim(),
-        channelTitle: String(snippet.channelTitle || "").trim(),
-        thumbnail: thumbs.high?.url || thumbs.medium?.url || thumbs.default?.url ||
-          (videoId ? `https://i.ytimg.com/vi/${videoId}/mqdefault.jpg` : ""),
-      };
-    })
-    .filter((v) => v.videoId && v.title);
-  if (!vids.length) return json({ error: "no_results" }, 404);
+  // Reference videos are optional inspiration. Without YouTube configured
+  // (or if the search fails) we still write original ideas from the brief.
+  let references = [];
+  if (env.YOUTUBE_API_KEY) {
+    try {
+      // One search.list call costs 100 quota units. Use its snippet
+      // thumbnails directly; a second videos.list call adds latency/quota
+      // without helping the user choose an idea.
+      const q = encodeURIComponent(searchQuery(topic, type));
+      const sResp = await fetch(
+        `https://www.googleapis.com/youtube/v3/search?part=snippet&type=video&maxResults=20&q=${q}&key=${env.YOUTUBE_API_KEY}`
+      );
+      if (sResp.ok) {
+        const sData = await sResp.json();
+        const vids = (sData.items || [])
+          .map((item) => {
+            const videoId = item.id?.videoId;
+            const snippet = item.snippet || {};
+            const thumbs = snippet.thumbnails || {};
+            return {
+              videoId,
+              title: String(snippet.title || "").trim(),
+              channelTitle: String(snippet.channelTitle || "").trim(),
+              thumbnail: thumbs.high?.url || thumbs.medium?.url || thumbs.default?.url ||
+                (videoId ? `https://i.ytimg.com/vi/${videoId}/mqdefault.jpg` : ""),
+            };
+          })
+          .filter((v) => v.videoId && v.title);
 
-  // Pick the first five relevant videos from different channels where possible.
-  const chosen = [];
-  const channels = new Set();
-  for (const v of vids) {
-    if (!channels.has(v.channelTitle)) {
-      chosen.push(v);
-      channels.add(v.channelTitle);
-      if (chosen.length === 5) break;
+        // Pick the first five relevant videos from different channels where possible.
+        const chosen = [];
+        const channels = new Set();
+        for (const v of vids) {
+          if (!channels.has(v.channelTitle)) {
+            chosen.push(v);
+            channels.add(v.channelTitle);
+            if (chosen.length === 5) break;
+          }
+        }
+        for (const v of vids) {
+          if (chosen.length === 5) break;
+          if (!chosen.includes(v)) chosen.push(v);
+        }
+        references = chosen.slice(0, 5);
+      }
+    } catch {
+      references = [];
     }
   }
-  for (const v of vids) {
-    if (chosen.length === 5) break;
-    if (!chosen.includes(v)) chosen.push(v);
-  }
 
-  const references = chosen.slice(0, 5);
-  const sourceList = references
-    .map((v, i) => `${i + 1}. ${v.title} — ${v.channelTitle}`)
-    .join("\n");
+  const sourceList = references.length
+    ? references.map((v, i) => `${i + 1}. ${v.title} — ${v.channelTitle}`).join("\n")
+    : "(no reference videos available; rely on the topic brief)";
   const { parsed, model, errorResponse } = await groqChat(env, {
     system: IDEAS_PROMPT,
     user: `Topic: ${topic}\nTopic type: ${type}\nReference videos (inspiration only; do not copy):\n${sourceList}\nWrite five original ideas.`,
@@ -331,15 +363,18 @@ async function handleSearch(env, body) {
   if (ideas.length !== 5 || ideas.some((i) => !i.angle || !i.title || !i.reason)) {
     return json({ error: "invalid_ideas" }, 502);
   }
-  const angles = ideas.map((idea, i) => ({
-    kind: idea.angle,
-    title: idea.title,
-    reason: idea.reason,
-    sourceTitle: references[i].title,
-    videoId: references[i].videoId,
-    channelTitle: references[i].channelTitle,
-    thumbnail: references[i].thumbnail,
-  }));
+  const angles = ideas.map((idea, i) => {
+    const ref = references.length ? references[i % references.length] : null;
+    return {
+      kind: idea.angle,
+      title: idea.title,
+      reason: idea.reason,
+      sourceTitle: ref?.title || "",
+      videoId: ref?.videoId || "",
+      channelTitle: ref?.channelTitle || "",
+      thumbnail: ref?.thumbnail || "",
+    };
+  });
   const payload = { topic, type, angles, model };
 
   if (env.CACHE) {
@@ -347,7 +382,7 @@ async function handleSearch(env, body) {
       expirationTtl: 60 * 60 * 24,
     });
   }
-  return json({ ...payload, source: "youtube" });
+  return json({ ...payload, source: references.length ? "youtube" : "ai" });
 }
 
 async function handleNudge(env, body) {

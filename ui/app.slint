@@ -65,6 +65,74 @@ export struct ProjectRow {
 
 // --- Feature forms ---------------------------------------------------------
 
+// Multiline text field that grows with its content. The built-in TextInput
+// (single-line: false) reports a content-based preferred height, so the
+// surrounding box expands instead of clipping.
+component AutoField inherits Rectangle {
+    in property <string> placeholder-text: "";
+    in-out property <string> value;
+    in property <bool> muted: false;
+    callback edited(string);
+
+    border-radius: 12px;
+    border-width: 1px;
+    border-color: Theme.outline-variant;
+    background: Theme.surface-low;
+
+    VerticalLayout {
+        padding: 10px;
+
+        if root.value == "" && root.placeholder-text != "": Text {
+            text: root.placeholder-text;
+            font-size: 14px;
+            color: Theme.on-surface-variant;
+            wrap: word-wrap;
+        }
+
+        TextInput {
+            single-line: false;
+            wrap: word-wrap;
+            min-width: 0px;
+            font-size: 14px;
+            color: root.muted ? Theme.on-surface-variant : Theme.on-surface;
+            text <=> root.value;
+            edited => {
+                root.edited(self.text);
+            }
+        }
+    }
+}
+
+// Section label with an optional trailing copy action.
+component FieldLabel inherits HorizontalLayout {
+    in property <string> text;
+    in property <bool> show-copy: true;
+    callback copy-clicked();
+
+    spacing: 4px;
+
+    Text {
+        text: root.text;
+        font-family: "Roboto Flex Expanded";
+        font-size: 13px;
+        font-weight: 600;
+        color: Theme.on-surface;
+        vertical-alignment: center;
+    }
+
+    Rectangle {
+        horizontal-stretch: 1;
+        background: transparent;
+    }
+
+    if root.show-copy: IconButton {
+        icon: Icons.copy;
+        clicked => {
+            root.copy-clicked();
+        }
+    }
+}
+
 component CreateForm inherits VerticalLayout {
     in-out property <string> topic-text;
     in-out property <int> topic-type: 2;
@@ -93,12 +161,26 @@ component CreateForm inherits VerticalLayout {
         wrap: word-wrap;
     }
 
-    OutlinedTextField {
-        text <=> root.topic-text;
-        label: "Video topic";
-        placeholder: "e.g. Yellow by Coldplay";
-        supporting: "A few words is enough";
-        backdrop: root.backdrop;
+    VerticalLayout {
+        spacing: 4px;
+
+        Text {
+            text: "Video topic or prompt";
+            font-size: 12px;
+            color: Theme.on-surface-variant;
+        }
+
+        AutoField {
+            value <=> root.topic-text;
+            placeholder-text: "e.g. Yellow by Coldplay, or a full brief: a 10 minute explainer for beginners about…";
+        }
+
+        Text {
+            text: "A few words or a full paragraph both work.";
+            font-size: 12px;
+            color: Theme.on-surface-variant;
+            wrap: word-wrap;
+        }
     }
 
     FilledButton {
@@ -122,17 +204,27 @@ component CreateForm inherits VerticalLayout {
             color: Theme.on-surface;
         }
 
-        // Two suggestions rotate every 5 s (driven from the window timer).
-        for s[idx] in root.suggestions: ListItemCard {
-            visible: root.suggestions.length > 0
-                && (idx == Math.mod(root.tip, max(1, root.suggestions.length))
-                || idx == Math.mod(root.tip + 1, max(1, root.suggestions.length)));
+        // Two slots, each rotating in place every 5 s (window timer).
+        ListItemCard {
+            visible: root.suggestions.length > 0;
             icon: Icons.spark;
-            headline: s;
+            headline: root.suggestions[Math.mod(2 * root.tip, max(1, root.suggestions.length))];
             meta: "Based on what you make";
             fill-color: root.recent-fill;
             clicked => {
-                root.topic-text = s;
+                root.topic-text = self.headline;
+                root.topic-type = 2;
+            }
+        }
+
+        ListItemCard {
+            visible: root.suggestions.length > 1;
+            icon: Icons.spark;
+            headline: root.suggestions[Math.mod(2 * root.tip + 1, max(1, root.suggestions.length))];
+            meta: "From your recent ideas";
+            fill-color: root.recent-fill;
+            clicked => {
+                root.topic-text = self.headline;
                 root.topic-type = 2;
             }
         }
@@ -330,7 +422,7 @@ component VideoCard inherits Rectangle {
                 wrap: word-wrap;
             }
 
-            Text {
+            if root.meta != "": Text {
                 text: root.meta;
                 font-size: 12px;
                 color: root.selected ? Theme.on-secondary-container : Theme.on-surface-variant;
@@ -474,74 +566,6 @@ component AnglesContent inherits VerticalLayout {
     }
 }
 
-// Multiline text field that grows with its content. The built-in TextInput
-// (single-line: false) reports a content-based preferred height, so the
-// surrounding box expands instead of clipping.
-component AutoField inherits Rectangle {
-    in property <string> placeholder-text: "";
-    in-out property <string> value;
-    in property <bool> muted: false;
-    callback edited(string);
-
-    border-radius: 12px;
-    border-width: 1px;
-    border-color: Theme.outline-variant;
-    background: Theme.surface-low;
-
-    VerticalLayout {
-        padding: 10px;
-
-        if root.value == "" && root.placeholder-text != "": Text {
-            text: root.placeholder-text;
-            font-size: 14px;
-            color: Theme.on-surface-variant;
-            wrap: word-wrap;
-        }
-
-        TextInput {
-            single-line: false;
-            wrap: word-wrap;
-            min-width: 0px;
-            font-size: 14px;
-            color: root.muted ? Theme.on-surface-variant : Theme.on-surface;
-            text <=> root.value;
-            edited => {
-                root.edited(self.text);
-            }
-        }
-    }
-}
-
-// Section label with an optional trailing copy action.
-component FieldLabel inherits HorizontalLayout {
-    in property <string> text;
-    in property <bool> show-copy: true;
-    callback copy-clicked();
-
-    spacing: 4px;
-
-    Text {
-        text: root.text;
-        font-family: "Roboto Flex Expanded";
-        font-size: 13px;
-        font-weight: 600;
-        color: Theme.on-surface;
-        vertical-alignment: center;
-    }
-
-    Rectangle {
-        horizontal-stretch: 1;
-        background: transparent;
-    }
-
-    if root.show-copy: IconButton {
-        icon: Icons.copy;
-        clicked => {
-            root.copy-clicked();
-        }
-    }
-}
-
 component PlanContent inherits VerticalLayout {
     in property <string> topic;
     in property <string> kind;
@@ -558,8 +582,10 @@ component PlanContent inherits VerticalLayout {
     callback outline-edited(int, string);
     callback outline-toggled(int);
     in-out property <bool> show-details: false;
+    in property <bool> all-done: false;
     callback copy-plan-requested();
     callback copy-part-requested(int);
+    callback outline-all-requested();
 
     spacing: 12px;
 
@@ -646,6 +672,29 @@ component PlanContent inherits VerticalLayout {
                 text: "Tick beats off as you shoot.";
                 font-size: 12px;
                 color: Theme.on-surface-variant;
+            }
+
+            HorizontalLayout {
+                spacing: 8px;
+
+                Rectangle {
+                    horizontal-stretch: 1;
+                    background: transparent;
+                }
+
+                Text {
+                    text: root.all-done ? "Clear all" : "Mark all";
+                    font-size: 12px;
+                    font-weight: 600;
+                    color: Theme.primary;
+                    vertical-alignment: center;
+
+                    TouchArea {
+                        clicked => {
+                            root.outline-all-requested();
+                        }
+                    }
+                }
             }
 
             VerticalLayout {
@@ -1066,6 +1115,7 @@ export component AppWindow inherits Window {
     in-out property <string> plan-desc: "";
     in-out property <string> plan-tags: "";
     in-out property <[OutlineRow]> plan-outline;
+    in-out property <bool> outline-all-done: false;
     in-out property <[ProjectRow]> board;
     in-out property <bool> board-empty: true;
 
@@ -1091,6 +1141,7 @@ export component AppWindow inherits Window {
     callback outline-toggled(int);
     callback copy-plan();
     callback copy-part(int);
+    callback outline-all();
 
     Timer {
         interval: 2500ms;
@@ -1234,7 +1285,7 @@ export component AppWindow inherits Window {
 
             // Compact Create (input)
             if root.width < 600px && root.destination == 0 && !root.show-results && !root.show-angles && !root.show-plan: ScrollView {
-                viewport-width: self.width;
+                content-width: self.width;
                 opacity: 0;
                 animate opacity { duration: 240ms; easing: ease-out; }
                 init => {
@@ -1264,7 +1315,7 @@ export component AppWindow inherits Window {
             if root.width < 600px && root.destination == 0 && root.show-angles && !root.show-plan: ScrollView {
                 width: 100%;
                 horizontal-stretch: 1;
-                viewport-width: self.width;
+                content-width: self.width;
                 opacity: 0;
                 animate opacity { duration: 240ms; easing: ease-out; }
                 init => {
@@ -1303,7 +1354,7 @@ export component AppWindow inherits Window {
 
             // Make plan (from angles or library)
             if root.width < 600px && root.destination == 0 && root.show-plan: ScrollView {
-                viewport-width: self.width;
+                content-width: self.width;
                 opacity: 0;
                 animate opacity { duration: 240ms; easing: ease-out; }
                 init => {
@@ -1325,6 +1376,7 @@ export component AppWindow inherits Window {
                         plan-desc <=> root.plan-desc;
                         plan-tags <=> root.plan-tags;
                         outline: root.plan-outline;
+                        all-done: root.outline-all-done;
                         title-edited(t) => {
                             root.plan-set-title(t);
                         }
@@ -1342,6 +1394,9 @@ export component AppWindow inherits Window {
                         }
                         outline-toggled(i) => {
                             root.outline-toggled(i);
+                        }
+                        outline-all-requested => {
+                            root.outline-all();
                         }
                         copy-plan-requested => {
                             root.copy-plan();
@@ -1433,7 +1488,7 @@ export component AppWindow inherits Window {
 
             // Compact Library
             if root.width < 600px && root.destination == 1 && !root.show-plan: ScrollView {
-                viewport-width: self.width;
+                content-width: self.width;
                 opacity: 0;
                 animate opacity { duration: 240ms; easing: ease-out; }
                 init => {
@@ -1542,7 +1597,7 @@ export component AppWindow inherits Window {
                 }
 
                 if root.show-plan: ScrollView {
-                    viewport-width: self.width;
+                    content-width: self.width;
                     horizontal-stretch: 1;
                     vertical-stretch: 1;
 
@@ -1555,6 +1610,7 @@ export component AppWindow inherits Window {
                         plan-desc <=> root.plan-desc;
                         plan-tags <=> root.plan-tags;
                         outline: root.plan-outline;
+                        all-done: root.outline-all-done;
                         title-edited(t) => {
                             root.plan-set-title(t);
                         }
@@ -1573,6 +1629,9 @@ export component AppWindow inherits Window {
                         outline-toggled(i) => {
                             root.outline-toggled(i);
                         }
+                        outline-all-requested => {
+                            root.outline-all();
+                        }
                         copy-plan-requested => {
                             root.copy-plan();
                         }
@@ -1586,7 +1645,7 @@ export component AppWindow inherits Window {
                     width: 100%;
                     horizontal-stretch: 1;
                     vertical-stretch: 1;
-                    viewport-width: self.width;
+                    content-width: self.width;
 
                     AnglesContent {
                         width: 100%;

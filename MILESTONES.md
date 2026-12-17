@@ -410,3 +410,10 @@ User feedback: the app felt like too many decisions for someone who just wants Y
 - **No horizontal spikes:** list cards now wrap their headline/meta and take `min-height` instead of a fixed 64 px (they grow vertically); every main ScrollView pins `viewport-width: self.width`; the plan's topic/kind line and the multiline inputs wrap (`min-width: 0` on the input). Long text can no longer widen a page.
 - **Outline tick:** the checkbox now lives in a centered `VerticalLayout` that fills the dynamic row height, and the check glyph is centered by formula inside its 24 dp box.
 - Outline copy already includes only ticked beats and numbers them from 1.
+
+## 2026-12-18 — M5.11: Paragraph prompts, optional references, in-place topic tips
+
+- **Topic field is a prompt:** Create now uses a multiline native input (same AutoField as the plan), so a few words or a full paragraph brief both work; the worker accepts up to 600 chars.
+- **YouTube references are optional:** `/search` only needs `GROQ_API_KEY`. If YouTube isn't configured, the search fails, or nothing relevant comes back, it still writes five original ideas from the brief alone (cards then show no "Inspired by" line). Reference videos are assigned round-robin and the YouTube query is built from stop-word-filtered keywords instead of the raw paragraph. Cache key bumped to `ideas:v4`.
+- **Topic tips rotate in place:** the two "Try a topic" slots are fixed positions whose text advances independently (even/odd entries) every 5 s, instead of the list shifting between columns.
+- **Outline select-all:** a Mark all / Clear all action next to the outline toggles every beat; copied outlines include only ticked beats and renumber them from 1.

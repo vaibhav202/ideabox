@@ -349,11 +349,15 @@ fn build_idea_rows(angles: &[RemoteAngle], thumbs: &[Option<(u32, u32, Vec<u8>)>
                 angle: kind_label(&angle.kind).into(),
                 title: angle.title.clone().into(),
                 reason: angle.reason.clone().into(),
-                reference: format!(
-                    "Inspired by: {} · {}",
-                    angle.source_title, angle.channel_title
-                )
-                .into(),
+                reference: if angle.source_title.is_empty() {
+                    "".into()
+                } else {
+                    format!(
+                        "Inspired by: {} · {}",
+                        angle.source_title, angle.channel_title
+                    )
+                    .into()
+                },
                 thumbnail,
             }
         })
@@ -845,6 +849,25 @@ fn setup_window() -> AppWindow {
             push_board(&ui, &guard);
         }
     });
+    let weak_oa = ui.as_weak();
+    let projects_oa = projects_state.clone();
+    let current_oa = current_state.clone();
+    ui.on_outline_all(move || {
+        mutate_current(&projects_oa, &current_oa, |p| {
+            let mark = !(!p.outline.is_empty() && p.outline.iter().all(|(_, done)| *done));
+            for row in &mut p.outline {
+                row.1 = mark;
+            }
+        });
+        if let Some(ui) = weak_oa.upgrade() {
+            let id = current_oa.lock().unwrap_or_else(|p| p.into_inner()).clone();
+            let guard = projects_oa.lock().unwrap_or_else(|p| p.into_inner());
+            if let Some(p) = guard.iter().find(|p| Some(&p.id) == id.as_ref()) {
+                apply_outline(&ui, p);
+            }
+            push_board(&ui, &guard);
+        }
+    });
     let weak_cp = ui.as_weak();
     let projects_cp = projects_state.clone();
     let current_cp = current_state.clone();
@@ -1256,6 +1279,9 @@ fn apply_outline(ui: &AppWindow, project: &Project) {
             done: *done,
         })
         .collect();
+    ui.set_outline_all_done(
+        !project.outline.is_empty() && project.outline.iter().all(|(_, done)| *done),
+    );
     ui.set_plan_outline(ModelRc::new(VecModel::from(rows)));
 }
 
