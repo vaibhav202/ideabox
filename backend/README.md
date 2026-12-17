@@ -1,57 +1,36 @@
 # IdeaBox backend (generation proxy)
 
-A tiny Cloudflare Worker that fronts a hosted open-weight model on Groq
-and the YouTube Data API. The app never talks to either directly — API
-keys live only in the worker's secrets, responses are cached per
-(topic, type, …), and a loose per-IP rate limit guards abuse. Any
-generation failure falls back to the app's built-in template generator,
-so the app always works offline too.
+A Cloudflare Worker that combines YouTube Data API search with Groq's open-weight model. It returns three original ideas grounded in real video references, then drafts an optional plan. API keys stay in Worker secrets. Search results are KV-cached for 24 hours; one uncached topic search costs 100 YouTube quota units. Plan generation can fall back to a built-in template; finding ideas requires internet and a YouTube key.
 
 ## API
-
-`POST /generate`
-
-```json
-{ "topic": "Interstellar", "type": "film", "angle": "explainer" }
-```
-
-Response:
-
-```json
-{
-  "titles": ["...", "...", "..."],
-  "description": "...",
-  "hashtags": ["#Interstellar", "..."],
-  "source": "ai" | "cache"
-}
-```
 
 `POST /search`
 
 ```json
-{ "topic": "Yellow", "type": "song" }
+{ "topic": "Interstellar" }
 ```
 
-Response: the three derived angle cards for the topic, each backed by a
-real YouTube video (search costs 100 quota units; results cached 24h).
+The Worker fetches relevant YouTube snippets and thumbnails, then returns
+three original ideas. Reference videos are labeled as inspiration and are
+not copied into the generated title.
 
 ```json
 {
-  "topic": "Yellow", "type": "song", "source": "youtube",
+  "topic": "Interstellar", "type": "topic", "source": "youtube",
   "angles": [
-    { "kind": "proven",  "videoId": "…", "title": "…", "channelTitle": "…",
-      "thumbnail": "https://i.ytimg.com/vi/…/mqdefault.jpg",
-      "views": 1234567, "viewsPerDay": 4321, "publishedAt": "2020-01-01T00:00:00Z" },
-    { "kind": "rising",  "…": "…" },
-    { "kind": "untried", "…": "…" }
-  ]
+    { "kind": "Wormhole Mechanics Explained",
+      "title": "How Interstellar Portrays Wormholes: Science vs. Cinema",
+      "reason": "Explores the physics behind the film’s wormhole.",
+      "sourceTitle": "Interstellar Main Theme…",
+      "channelTitle": "Cinémavore",
+      "thumbnail": "https://i.ytimg.com/vi/…/hqdefault.jpg" }
+  ],
+  "model": "openai/gpt-oss-20b"
 }
 ```
 
-Kinds: `proven` = most views, `rising` = best views/day, `untried` =
-newest remaining video from a different channel. Errors:
-`youtube_quota` (503, daily budget used up), `no_results` (404),
-`server_misconfigured` (503, `YOUTUBE_API_KEY` secret not set).
+Errors: `youtube_quota` (503, daily budget used up), `no_results` (404),
+`server_misconfigured` (503, `YOUTUBE_API_KEY` or `GROQ_API_KEY` missing).
 
 `POST /nudge`
 
@@ -64,9 +43,9 @@ Response: `{ "title": "…rewritten…", "source": "ai", "model": "…" }`.
 `POST /plan`
 
 ```json
-{ "topic": "Yellow", "type": "song", "angle": "explainer",
-  "mood": "space mystery", "title": "…chosen title…",
-  "angleKind": "proven", "sourceTitle": "…the video it came from…" }
+{ "topic": "Interstellar", "type": "topic",
+  "angle": "Wormhole Mechanics Explained", "title": "…chosen idea title…",
+  "sourceTitle": "…the video used as inspiration…" }
 ```
 
 Response:
@@ -97,13 +76,13 @@ Response:
    npx wrangler secret put GROQ_API_KEY      # paste the Groq key
    npx wrangler secret put YOUTUBE_API_KEY   # paste the YouTube key
    ```
-3. (Optional, recommended) enable the response cache:
+4. (Optional, recommended) enable the response cache:
    ```sh
    npx wrangler kv namespace create CACHE
    ```
    Paste the printed namespace id into `wrangler.toml` (uncomment the
    `[[kv_namespaces]]` block).
-4. Deploy:
+5. Deploy:
    ```sh
    npx wrangler deploy
    ```

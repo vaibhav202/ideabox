@@ -1,53 +1,60 @@
 # IdeaBox
 
-IdeaBox turns a song or film title into a publishable YouTube video plan. Type a topic and it immediately shows three angles drawn from real YouTube results — **Proven**, **Rising**, **Untried** — as feed-style cards with thumbnails. Pick one, nudge its title, and IdeaBox drafts the working plan: a 15-second opening hook, a tick-off outline, a description, and hashtags. Plans live on a board — Idea → Scripting → Ready → Posted — so there's always a reason to come back.
-
-![Angle cards on Android](screenshots/android-phase2-2.png)
+IdeaBox helps creators find one good YouTube idea without making them configure a workflow. Type a topic; get three original video ideas, grounded by real YouTube references. Choose one if it clicks, optionally adjust the title, and build a plan only when you're ready. Your saved ideas are kept in a simple Library list.
 
 ## Features
 
-- **Start from real videos** — searching a topic returns three angle cards derived from actual YouTube results (most-viewed = Proven, fastest-growing = Rising, newest different voice = Untried), each with its real thumbnail, title, channel, and view stats.
-- **Pick and nudge** — tap a card to make it yours, then rewrite its title with one tap ("Shorter", "More mysterious"…) or free text.
-- **Make the plan** — the pick becomes a working plan: opening hook for the first 15 seconds, a short outline you tick off as you shoot, description, and hashtags. Everything is editable in place and saved automatically.
-- **A board that brings you back** — plans persist on-device and live on the Library board across Idea / Scripting / Ready / Posted columns; tap any card to reopen its plan.
-- **AI with offline fallback** — generation runs on a hosted open-weight model behind a Cloudflare Worker proxy. Offline or provider busy? The app retries, then falls back to built-in templates and says so in plain language. Results are labelled `• AI` / `• Templates`.
-- **Mood is the creative direction** — the artwork on the Create screen is a control, not decoration: tap it to cycle *Space mystery / Golden hour / Neon city*. The mood is sent to the model and visibly shapes the copy.
+- **Three original ideas** — each card has a fresh title, a short explanation of why it might interest viewers, and a real YouTube thumbnail clearly labeled as inspiration.
+- **Choose only if you want to** — select an idea, optionally open “Adjust the title,” then build its plan. No required angle, tone, mood, or category setup.
+- **Plan when ready** — the plan starts with the title, 15-second hook, and short outline. Description and hashtags are optional details; outline beats can be ticked off as you work. Edits save automatically.
+- **Simple Library** — saved ideas persist on-device in a straightforward list. Tap any item to continue.
+- **AI-assisted, server-side** — idea and plan generation run on a hosted open-weight model behind a Cloudflare Worker proxy. Plan generation can fall back to a built-in starter plan when the provider is unavailable.
 - **Material 3, adaptive** — one Rust/Slint codebase for desktop and Android. Compact screens get bottom navigation; expanded screens get a navigation rail and a live YouTube preview pane. Follows the system light/dark setting, uses Android Monet dynamic color when available, and typesets in Roboto Flex.
 - **Private by design** — the model API key never ships in the app. It lives only as a Worker secret; the client talks to the proxy over HTTPS.
 
 ## Architecture
 
 ```
-Slint/Rust app ──HTTPS──▶ Cloudflare Worker ──HTTPS──▶ Groq (open-weight model)
-      │
-      └── offline / provider failure ──▶ built-in template generator
+Slint/Rust app ──HTTPS──▶ Cloudflare Worker ──▶ YouTube Data API
+                                    └───────▶ Groq (open-weight model)
+      └── plan request failure ──▶ built-in template plan
 ```
 
-The worker validates input, rate-limits per IP, calls the model with a strict JSON schema, and sanitizes the output (title lengths, hashtag format). The app generates on a background thread with retries (0.8s / 2s backoff, 12s timeout) and applies results without blocking the UI. It also accepts the legacy single-package response shape, so older deployments keep working.
+Getting new ideas needs an internet connection and the YouTube API. If plan generation is unavailable, the app can still make a starter plan locally.
 
-`POST /generate`
+The worker searches YouTube for reference videos, then asks the model for three distinct original ideas grounded in those references. It returns the generated title, a short viewer-focused rationale, and a real thumbnail/source label for each card. Reference titles are context only—the model is instructed not to copy them. Search results are cached for 24 hours; one fresh search costs 100 YouTube Data API quota units. Choosing an idea calls `/plan` for the hook, outline, description, and hashtags. The app performs network work on background threads and saves plans locally as JSON.
+
+`POST /search` request:
 
 ```json
-// request
-{ "topic": "Yellow", "type": "song", "angle": "explainer", "mood": "space mystery" }
-
-// response
-{ "sets": [
-    { "tone": "Creative",   "title": "…", "description": "…", "hashtags": ["#…"] },
-    { "tone": "Formal",     "title": "…", "description": "…", "hashtags": ["#…"] },
-    { "tone": "Expressive", "title": "…", "description": "…", "hashtags": ["#…"] },
-    { "tone": "Curious",    "title": "…", "description": "…", "hashtags": ["#…"] },
-    { "tone": "Analytical", "title": "…", "description": "…", "hashtags": ["#…"] }
-  ],
-  "source": "ai", "model": "openai/gpt-oss-20b" }
+{ "topic": "Interstellar" }
 ```
+
+Response (abbreviated):
+
+```json
+{
+  "angles": [
+    { "kind": "Wormhole Mechanics Explained",
+      "title": "How Interstellar Portrays Wormholes: Science vs. Cinema",
+      "reason": "Explores the physics behind the film’s wormhole.",
+      "sourceTitle": "Interstellar Main Theme…",
+      "channelTitle": "Cinémavore",
+      "thumbnail": "https://i.ytimg.com/vi/…/hqdefault.jpg" }
+  ],
+  "source": "youtube", "model": "openai/gpt-oss-20b"
+}
+```
+
+`POST /plan` request: `{ "topic": "Interstellar", "title": "…", "angle": "Wormhole Mechanics Explained", "sourceTitle": "…" }`.
+It returns `{ "hook": "…", "outline": ["…"], "description": "…", "hashtags": ["#…"] }`.
 
 ## Project layout
 
 | Path | What |
 | --- | --- |
 | `src/lib.rs` | Host logic: generation, remote fetch + retries, template fallback, clipboard |
-| `ui/app.slint` | Adaptive app shell: Create, Results (tone list), Library, History, preview pane |
+| `ui/app.slint` | Adaptive app shell: topic prompt, idea cards, optional plan, saved ideas |
 | `ui/components.slint` | Material 3 components (buttons, chips, cards, navigation…) |
 | `ui/theme.slint` | Tonal Spot semantic colors, Monet seed derivation, icons |
 | `ui/assets/` | IdeaBox logo SVGs, icon glyphs, embedded Roboto Flex fonts |
@@ -59,7 +66,7 @@ The worker validates input, rate-limits per IP, calls the model with a strict JS
 
 Prerequisites: Rust **1.100.1** (pinned via `rust-toolchain.toml`); for Android also the Android SDK, NDK 30, and JDK 21, plus [`cargo-apk2`](https://crates.io/crates/cargo-apk2).
 
-> The backend URL is **compile-time**: without `IDEABOX_BACKEND_URL` baked in, the app silently uses templates only.
+> The backend URL is **compile-time**: without `IDEABOX_BACKEND_URL` baked in, topic search reports that search needs a backend; plan generation can still create a local starter plan.
 
 ### Desktop
 
@@ -87,7 +94,8 @@ android run --apks=target/debug/apk/idea-machine.apk
 
 ```bash
 cd backend
-npx wrangler secret put GROQ_API_KEY   # your Groq API key, server-side only
+npx wrangler secret put GROQ_API_KEY      # Groq API key, server-side only
+npx wrangler secret put YOUTUBE_API_KEY   # YouTube Data API v3 key
 npx wrangler deploy
 ```
 

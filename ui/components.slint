@@ -1247,6 +1247,7 @@ component NavDestination inherits Rectangle {
 // Compact bottom navigation bar (80dp, 3 destinations).
 export component NavigationBar inherits Rectangle {
     in-out property <int> selected: 0;
+    callback destination-selected(int);
 
     height: 80px;
     background: Theme.surface-container;
@@ -1267,6 +1268,7 @@ export component NavigationBar inherits Rectangle {
             selected: root.selected == 0;
             clicked => {
                 root.selected = 0;
+                root.destination-selected(0);
             }
         }
 
@@ -1277,24 +1279,17 @@ export component NavigationBar inherits Rectangle {
             selected: root.selected == 1;
             clicked => {
                 root.selected = 1;
+                root.destination-selected(1);
             }
         }
 
-        NavDestination {
-            horizontal-stretch: 1;
-            icon: Icons.history;
-            label: "History";
-            selected: root.selected == 2;
-            clicked => {
-                root.selected = 2;
-            }
-        }
     }
 }
 
 // Medium/expanded navigation rail (80dp) with FAB.
 export component NavigationRail inherits Rectangle {
     in-out property <int> selected: 0;
+    callback destination-selected(int);
     callback new-idea();
     callback theme-clicked();
 
@@ -1339,6 +1334,7 @@ export component NavigationRail inherits Rectangle {
             selected: root.selected == 0;
             clicked => {
                 root.selected = 0;
+                root.destination-selected(0);
             }
         }
 
@@ -1348,17 +1344,10 @@ export component NavigationRail inherits Rectangle {
             selected: root.selected == 1;
             clicked => {
                 root.selected = 1;
+                root.destination-selected(1);
             }
         }
 
-        NavDestination {
-            icon: Icons.history;
-            label: "History";
-            selected: root.selected == 2;
-            clicked => {
-                root.selected = 2;
-            }
-        }
 
         Rectangle {
             vertical-stretch: 1;

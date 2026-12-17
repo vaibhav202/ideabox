@@ -2,11 +2,10 @@
 //
 // POST /generate { topic, type: "song"|"film", angle, mood }
 //   -> { sets: [{ tone, title, description, hashtags }], source, model }
-// POST /search  { topic, type }
-//   -> { topic, type, angles: [{ kind, videoId, title, channelTitle,
-//        thumbnail, views, viewsPerDay, publishedAt }], source }
-//        Kinds: "proven" (most views), "rising" (best views/day),
-//        "untried" (newest from a different channel).
+// POST /search  { topic }
+//   -> { topic, angles: [{ kind, title, reason, sourceTitle, channelTitle,
+//        thumbnail, views, publishedAt }], source }
+//        Original AI ideas grounded in three real YouTube reference videos.
 // POST /nudge   { title, nudge, topic? }
 //   -> { title, source, model }   (rewrites one title per instruction)
 // POST /plan    { topic, type, angle, mood, title, angleKind?, sourceTitle? }
@@ -168,6 +167,35 @@ const PLAN_SCHEMA = {
   additionalProperties: false,
 };
 
+const IDEAS_PROMPT = `You are a thoughtful YouTube idea partner. The user gives you a topic and three real videos that help establish context. Create exactly three DISTINCT, original video ideas for the user's own channel. Do not copy or lightly rewrite any reference title. Each idea must include:
+- "angle": a plain-language angle label, 2-5 words (not a category like Proven/Rising/Untried).
+- "title": an original, compelling YouTube title under 100 characters, accurate and not deceptive.
+- "reason": one short sentence explaining why this idea could be interesting to a viewer (under 140 characters).
+The ideas should have genuinely different premises, not just alternate phrasings. Treat the videos only as inspiration/context. Return only the required JSON.`;
+
+const IDEAS_SCHEMA = {
+  type: "object",
+  properties: {
+    ideas: {
+      type: "array",
+      minItems: 3,
+      maxItems: 3,
+      items: {
+        type: "object",
+        properties: {
+          angle: { type: "string" },
+          title: { type: "string" },
+          reason: { type: "string" },
+        },
+        required: ["angle", "title", "reason"],
+        additionalProperties: false,
+      },
+    },
+  },
+  required: ["ideas"],
+  additionalProperties: false,
+};
+
 const TITLE_SCHEMA = {
   type: "object",
   properties: { title: { type: "string" } },
@@ -230,75 +258,89 @@ async function youtubeError(resp) {
 
 async function handleSearch(env, body) {
   const topic = String(body.topic || "").trim().slice(0, 80);
-  const type = body.type === "song" ? "song" : "film";
+  const type = body.type === "song" || body.type === "film" ? body.type : "topic";
   if (!topic) return json({ error: "topic_required" }, 400);
   if (!env.YOUTUBE_API_KEY) return json({ error: "server_misconfigured" }, 503);
+  if (!env.GROQ_API_KEY) return json({ error: "server_misconfigured" }, 503);
 
-  const cacheKey = `search:v1:${type}:${topic.toLowerCase()}`;
+  const cacheKey = `ideas:v2:${type}:${topic.toLowerCase()}`;
   if (env.CACHE) {
     const hit = await env.CACHE.get(cacheKey, { type: "json" });
     if (hit) return json({ ...hit, source: "cache" });
   }
 
-  // search.list costs 100 quota units; videos.list (statistics) costs 1.
-  const q = encodeURIComponent(topic + (type === "song" ? " song" : " film"));
-  // Default relevance order: ranking by views happens below over the
-  // statistics, so "proven" means most-viewed among on-topic results.
+  // One search.list call costs 100 quota units. Use its snippet thumbnails
+  // directly; a second videos.list call adds latency/quota without helping
+  // the user choose an idea.
+  const q = encodeURIComponent(topic + (type === "song" ? " song" : type === "film" ? " film" : ""));
   const sResp = await fetch(
     `https://www.googleapis.com/youtube/v3/search?part=snippet&type=video&maxResults=20&q=${q}&key=${env.YOUTUBE_API_KEY}`
   );
   if (!sResp.ok) return youtubeError(sResp);
   const sData = await sResp.json();
-  const ids = (sData.items || []).map((i) => i.id && i.id.videoId).filter(Boolean);
-  if (!ids.length) return json({ error: "no_results" }, 404);
-
-  const vResp = await fetch(
-    `https://www.googleapis.com/youtube/v3/videos?part=snippet,statistics&id=${ids.join(",")}&key=${env.YOUTUBE_API_KEY}`
-  );
-  if (!vResp.ok) return youtubeError(vResp);
-  const vData = await vResp.json();
-
-  const now = Date.now();
-  const vids = (vData.items || [])
+  const vids = (sData.items || [])
     .map((item) => {
-      const views = parseInt(item.statistics?.viewCount || "0", 10) || 0;
-      const publishedAt = item.snippet?.publishedAt || null;
-      const ageDays = publishedAt
-        ? Math.max(1, (now - Date.parse(publishedAt)) / 86400000)
-        : 365;
+      const videoId = item.id?.videoId;
+      const snippet = item.snippet || {};
+      const thumbs = snippet.thumbnails || {};
       return {
-        videoId: item.id,
-        title: String(item.snippet?.title || "").trim(),
-        channelTitle: String(item.snippet?.channelTitle || "").trim(),
-        thumbnail: `https://i.ytimg.com/vi/${item.id}/mqdefault.jpg`,
-        views,
-        viewsPerDay: Math.round(views / ageDays),
-        publishedAt,
+        videoId,
+        title: String(snippet.title || "").trim(),
+        channelTitle: String(snippet.channelTitle || "").trim(),
+        thumbnail: thumbs.high?.url || thumbs.medium?.url || thumbs.default?.url ||
+          (videoId ? `https://i.ytimg.com/vi/${videoId}/mqdefault.jpg` : ""),
       };
     })
-    .filter((v) => v.title);
+    .filter((v) => v.videoId && v.title);
   if (!vids.length) return json({ error: "no_results" }, 404);
 
-  // Angle assignment: proven = most views; rising = best views/day;
-  // untried = newest remaining video from a different channel.
-  const byViews = [...vids].sort((a, b) => b.views - a.views);
-  const byRate = [...vids].sort((a, b) => b.viewsPerDay - a.viewsPerDay);
+  // Pick the first three relevant videos from different channels where possible.
   const chosen = [];
-  const take = (v) => {
-    if (v && !chosen.includes(v)) chosen.push(v);
-  };
-  take(byViews[0]);
-  take(byRate.find((v) => !chosen.includes(v)));
-  const channels = new Set(chosen.map((v) => v.channelTitle));
-  const rest = vids
-    .filter((v) => !chosen.includes(v))
-    .sort((a, b) => Date.parse(b.publishedAt || 0) - Date.parse(a.publishedAt || 0));
-  take(rest.find((v) => !channels.has(v.channelTitle)) || rest[0]);
-  while (chosen.length < 3) take(byViews.find((v) => !chosen.includes(v)));
+  const channels = new Set();
+  for (const v of vids) {
+    if (!channels.has(v.channelTitle)) {
+      chosen.push(v);
+      channels.add(v.channelTitle);
+      if (chosen.length === 3) break;
+    }
+  }
+  for (const v of vids) {
+    if (chosen.length === 3) break;
+    if (!chosen.includes(v)) chosen.push(v);
+  }
 
-  const kinds = ["proven", "rising", "untried"];
-  const angles = chosen.slice(0, 3).map((v, i) => ({ kind: kinds[i], ...v }));
-  const payload = { topic, type, angles };
+  const references = chosen.slice(0, 3);
+  const sourceList = references
+    .map((v, i) => `${i + 1}. ${v.title} — ${v.channelTitle}`)
+    .join("\n");
+  const { parsed, model, errorResponse } = await groqChat(env, {
+    system: IDEAS_PROMPT,
+    user: `Topic: ${topic}\nTopic type: ${type}\nReference videos (inspiration only; do not copy):\n${sourceList}\nWrite three original ideas.`,
+    schemaName: "original_video_ideas",
+    schema: IDEAS_SCHEMA,
+    maxTokens: 1400,
+  });
+  if (errorResponse) return errorResponse;
+  const ideas = (Array.isArray(parsed.ideas) ? parsed.ideas : [])
+    .slice(0, 3)
+    .map((idea) => ({
+      angle: String(idea.angle || "").trim().slice(0, 50),
+      title: String(idea.title || "").trim().slice(0, 100),
+      reason: String(idea.reason || "").trim().slice(0, 140),
+    }));
+  if (ideas.length !== 3 || ideas.some((i) => !i.angle || !i.title || !i.reason)) {
+    return json({ error: "invalid_ideas" }, 502);
+  }
+  const angles = ideas.map((idea, i) => ({
+    kind: idea.angle,
+    title: idea.title,
+    reason: idea.reason,
+    sourceTitle: references[i].title,
+    videoId: references[i].videoId,
+    channelTitle: references[i].channelTitle,
+    thumbnail: references[i].thumbnail,
+  }));
+  const payload = { topic, type, angles, model };
 
   if (env.CACHE) {
     await env.CACHE.put(cacheKey, JSON.stringify(payload), {
@@ -331,13 +373,11 @@ async function handleNudge(env, body) {
 async function handlePlan(env, body) {
   const topic = String(body.topic || "").trim().slice(0, 80);
   const title = String(body.title || "").trim().slice(0, 100);
-  const type = body.type === "song" ? "song" : "film";
-  const angle = ["explainer", "review", "theory"].includes(body.angle)
-    ? body.angle
-    : "explainer";
-  const mood = ["space mystery", "golden hour", "neon city"].includes(body.mood)
+  const type = ["song", "film"].includes(body.type) ? body.type : "topic";
+  const angle = String(body.angle || body.angleKind || "general idea").trim().slice(0, 60);
+  const mood = ["space mystery", "golden hour", "neon city", "natural"].includes(body.mood)
     ? body.mood
-    : "space mystery";
+    : "natural";
   const sourceTitle = String(body.sourceTitle || "").trim().slice(0, 120);
   if (!topic || !title) return json({ error: "topic_and_title_required" }, 400);
   if (!env.GROQ_API_KEY) return json({ error: "server_misconfigured" }, 503);

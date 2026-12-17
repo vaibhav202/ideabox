@@ -13,6 +13,7 @@ import { Theme, ThemePreference, Icons } from "theme.slint";
 import {
     FilledButton,
     TonalButton,
+    OutlinedButton,
     FilterChip,
     TagChip,
     SegmentedButton,
@@ -50,7 +51,6 @@ export struct ProjectRow {
     topic: string,
     title: string,
     kind: string,
-    status: int,
     updated: string,
 }
 
@@ -58,90 +58,42 @@ export struct ProjectRow {
 
 component CreateForm inherits VerticalLayout {
     in-out property <string> topic-text;
-    in-out property <int> topic-type: 1;
-    in-out property <int> video-angle: 0;
-    in property <bool> show-artwork: true;
-    in property <color> backdrop: Theme.surface;
+    in-out property <int> topic-type: 2;
+    in-out property <color> backdrop: Theme.surface;
     in property <color> recent-fill: Theme.surface-low;
-    in-out property <int> mood: 0;
     callback generate-requested();
 
     alignment: start;
     spacing: 16px;
 
-    if root.show-artwork: MediaArtwork {
-        height: 128px;
-        eyebrow: "YOUR NEXT UPLOAD";
-        headline: "Titles. Story. Reach.";
-        mood: root.mood;
-        mood-label: root.mood == 0 ? "Space mystery" : root.mood == 1 ? "Golden hour" : "Neon city";
-        tapped => {
-            root.mood = Math.mod(root.mood + 1, 3);
-        }
+    Text {
+        text: "What’s your video about?";
+        font-family: "Roboto Flex Expanded";
+        font-size: 22px;
+        font-weight: 600;
+        color: Theme.on-surface;
     }
 
-    SegmentedButton {
-        selected <=> root.topic-type;
+    Text {
+        text: "Start with a song, film, or anything you want to explore.";
+        font-size: 14px;
+        color: Theme.on-surface-variant;
+        wrap: word-wrap;
     }
 
     OutlinedTextField {
         text <=> root.topic-text;
-        label: "Song or film";
-        placeholder: "e.g. Interstellar or “Yellow”";
-        supporting: "Title, artist, or film name";
+        label: "Video topic";
+        placeholder: "e.g. Yellow by Coldplay";
+        supporting: "A few words is enough";
         backdrop: root.backdrop;
-    }
-
-    VerticalLayout {
-        spacing: 8px;
-
-        Text {
-            text: "Video angle";
-            font-family: "Roboto Flex Expanded";
-            font-size: 14px;
-            font-weight: 500;
-            color: Theme.on-surface;
-        }
-
-        HorizontalLayout {
-            spacing: 8px;
-
-            FilterChip {
-                text: "Explainer";
-                selected: root.video-angle == 0;
-                clicked => {
-                    root.video-angle = 0;
-                }
-            }
-
-            FilterChip {
-                text: "Review";
-                selected: root.video-angle == 1;
-                clicked => {
-                    root.video-angle = 1;
-                }
-            }
-
-            FilterChip {
-                text: "Theory";
-                selected: root.video-angle == 2;
-                clicked => {
-                    root.video-angle = 2;
-                }
-            }
-
-            Rectangle {
-                horizontal-stretch: 1;
-                background: transparent;
-            }
-        }
     }
 
     FilledButton {
         button-height: 56px;
         has-icon: true;
         icon: Icons.spark;
-        text: "Generate ideas";
+        text: "Get 3 ideas";
         clicked => {
             root.generate-requested();
         }
@@ -151,7 +103,7 @@ component CreateForm inherits VerticalLayout {
         spacing: 12px;
 
         Text {
-            text: "Pick up where you left off";
+            text: "Try a topic";
             font-family: "Roboto Flex Expanded";
             font-size: 14px;
             font-weight: 500;
@@ -160,23 +112,23 @@ component CreateForm inherits VerticalLayout {
 
         ListItemCard {
             icon: Icons.music;
-            headline: "Yellow";
-            meta: "Song • Coldplay";
+            headline: "Yellow by Coldplay";
+            meta: "A song with a story behind it";
             fill-color: root.recent-fill;
             clicked => {
-                root.topic-text = "Yellow";
-                root.topic-type = 0;
+                root.topic-text = "Yellow by Coldplay";
+                root.topic-type = 2;
             }
         }
 
         ListItemCard {
             icon: Icons.movie;
-            headline: "Dune: Part Two";
-            meta: "Film • Review";
+            headline: "Interstellar";
+            meta: "A film full of big questions";
             fill-color: root.recent-fill;
             clicked => {
-                root.topic-text = "Dune: Part Two";
-                root.topic-type = 1;
+                root.topic-text = "Interstellar";
+                root.topic-type = 2;
             }
         }
     }
@@ -282,6 +234,7 @@ component VideoCard inherits Rectangle {
     in property <image> thumb;
     in property <string> kind;
     in property <string> title;
+    in property <string> reason;
     in property <string> meta;
     in property <bool> selected: false;
     callback clicked();
@@ -341,6 +294,13 @@ component VideoCard inherits Rectangle {
             }
 
             Text {
+                text: root.reason;
+                font-size: 13px;
+                color: root.selected ? Theme.on-secondary-container : Theme.on-surface-variant;
+                wrap: word-wrap;
+            }
+
+            Text {
                 text: root.meta;
                 font-size: 12px;
                 color: root.selected ? Theme.on-secondary-container : Theme.on-surface-variant;
@@ -357,36 +317,6 @@ component VideoCard inherits Rectangle {
     }
 }
 
-component NudgeChip inherits Rectangle {
-    in property <string> label;
-    callback clicked();
-
-    height: 32px;
-    border-radius: 16px;
-    background: Theme.primary-container;
-
-    HorizontalLayout {
-        padding-left: 14px;
-        padding-right: 14px;
-        alignment: center;
-
-        Text {
-            text: root.label;
-            font-size: 13px;
-            font-weight: 500;
-            color: Theme.on-primary-container;
-            vertical-alignment: center;
-        }
-    }
-
-    TouchArea {
-        clicked => {
-            root.clicked();
-        }
-    }
-}
-
-// Angles step: three derived YouTube cards + nudge controls.
 component AnglesContent inherits VerticalLayout {
     in property <string> topic;
     in-out property <int> angle-sel: 0;
@@ -394,63 +324,39 @@ component AnglesContent inherits VerticalLayout {
     in property <bool> nudge-busy: false;
     in property <string> kind-0;
     in property <string> title-0;
+    in property <string> reason-0;
     in property <string> meta-0;
     in property <image> thumb-0;
     in property <string> kind-1;
     in property <string> title-1;
+    in property <string> reason-1;
     in property <string> meta-1;
     in property <image> thumb-1;
     in property <string> kind-2;
     in property <string> title-2;
+    in property <string> reason-2;
     in property <string> meta-2;
     in property <image> thumb-2;
     in-out property <string> nudge-text: "";
-    callback back-requested();
+    in-out property <bool> show-tweak: false;
     callback apply-nudge(string);
     callback make-plan-requested();
 
     spacing: 12px;
 
-    HorizontalLayout {
-        spacing: 8px;
+    Text {
+        text: "Three ideas for " + root.topic;
+        font-family: "Roboto Flex Expanded";
+        font-size: 22px;
+        font-weight: 600;
+        color: Theme.on-surface;
+        wrap: word-wrap;
+    }
 
-        Rectangle {
-            width: 40px;
-            height: 40px;
-            border-radius: 20px;
-
-            IconGlyph {
-                x: 8px;
-                y: 8px;
-                source: Icons.back;
-                tint: Theme.on-surface;
-            }
-
-            TouchArea {
-                clicked => {
-                    root.back-requested();
-                }
-            }
-        }
-
-        VerticalLayout {
-            horizontal-stretch: 1;
-            spacing: 2px;
-
-            Text {
-                text: "Angles for " + root.topic;
-                font-family: "Roboto Flex Expanded";
-                font-size: 20px;
-                font-weight: 600;
-                color: Theme.on-surface;
-            }
-
-            Text {
-                text: "Three ways in. Tap one, then nudge it.";
-                font-size: 13px;
-                color: Theme.on-surface-variant;
-            }
-        }
+    Text {
+        text: "Inspired by real videos. Pick the one you like.";
+        font-size: 13px;
+        color: Theme.on-surface-variant;
     }
 
     if root.loading: VerticalLayout {
@@ -460,7 +366,7 @@ component AnglesContent inherits VerticalLayout {
         padding-bottom: 40px;
 
         Text {
-            text: "Finding angles on YouTube…";
+            text: "Thinking up ideas…";
             font-family: "Roboto Flex Expanded";
             font-size: 16px;
             font-weight: 600;
@@ -469,7 +375,7 @@ component AnglesContent inherits VerticalLayout {
         }
 
         Text {
-            text: "Real videos, real thumbnails — one moment.";
+            text: "Finding useful examples and making them yours.";
             font-size: 12px;
             color: Theme.on-surface-variant;
             horizontal-alignment: center;
@@ -480,6 +386,7 @@ component AnglesContent inherits VerticalLayout {
         thumb: root.thumb-0;
         kind: root.kind-0;
         title: root.title-0;
+        reason: root.reason-0;
         meta: root.meta-0;
         selected: root.angle-sel == 0;
         clicked => {
@@ -491,6 +398,7 @@ component AnglesContent inherits VerticalLayout {
         thumb: root.thumb-1;
         kind: root.kind-1;
         title: root.title-1;
+        reason: root.reason-1;
         meta: root.meta-1;
         selected: root.angle-sel == 1;
         clicked => {
@@ -502,6 +410,7 @@ component AnglesContent inherits VerticalLayout {
         thumb: root.thumb-2;
         kind: root.kind-2;
         title: root.title-2;
+        reason: root.reason-2;
         meta: root.meta-2;
         selected: root.angle-sel == 2;
         clicked => {
@@ -509,69 +418,28 @@ component AnglesContent inherits VerticalLayout {
         }
     }
 
-    Text {
-        text: "Nudge the pick";
-        font-family: "Roboto Flex Expanded";
-        font-size: 14px;
-        font-weight: 600;
-        color: Theme.on-surface;
-    }
-
-    VerticalLayout {
-        spacing: 8px;
-
-        HorizontalLayout {
-            spacing: 8px;
-
-            NudgeChip {
-                label: "Shorter";
-                clicked => {
-                    root.apply-nudge("shorter");
-                }
-            }
-
-            NudgeChip {
-                label: "More mysterious";
-                clicked => {
-                    root.apply-nudge("more mysterious");
-                }
-            }
-        }
-
-        HorizontalLayout {
-            spacing: 8px;
-
-            NudgeChip {
-                label: "More curious";
-                clicked => {
-                    root.apply-nudge("more curious");
-                }
-            }
-
-            NudgeChip {
-                label: "More formal";
-                clicked => {
-                    root.apply-nudge("more formal");
-                }
-            }
+    if !root.loading: TonalButton {
+        horizontal-stretch: 1;
+        text: root.show-tweak ? "Hide title tweak" : "Adjust the title (optional)";
+        clicked => {
+            root.show-tweak = !root.show-tweak;
         }
     }
 
-    HorizontalLayout {
+    if !root.loading && root.show-tweak: VerticalLayout {
         spacing: 8px;
 
         Rectangle {
-            horizontal-stretch: 1;
             height: 48px;
             border-radius: 12px;
             border-width: 1px;
             border-color: Theme.outline-variant;
-            background: transparent;
+            background: Theme.surface-low;
 
             if root.nudge-text == "": Text {
                 x: 14px;
                 y: 14px;
-                text: "Try: more mysterious, shorter…";
+                text: "e.g. make this more surprising";
                 font-size: 14px;
                 color: Theme.on-surface-variant;
             }
@@ -588,61 +456,25 @@ component AnglesContent inherits VerticalLayout {
             }
         }
 
-        FilledButton {
-            text: root.nudge-busy ? "Applying…" : "Apply";
+        OutlinedButton {
+            text: root.nudge-busy ? "Adjusting…" : "Apply tweak";
             clicked => {
                 if (root.nudge-text != "") {
                     root.apply-nudge(root.nudge-text);
-                    root.nudge-text = "";
                 }
             }
         }
     }
 
-    FilledButton {
-        text: "Make my plan";
+    if !root.loading: FilledButton {
+        button-height: 52px;
+        text: "Build this idea";
         clicked => {
             root.make-plan-requested();
         }
     }
 }
 
-component StatusChip inherits Rectangle {
-    in property <string> label;
-    in property <bool> selected: false;
-    callback clicked();
-
-    height: 32px;
-    border-radius: 16px;
-    background: root.selected ? Theme.primary : Theme.surface-low;
-
-    animate background { duration: 250ms; }
-
-    HorizontalLayout {
-        padding-left: 14px;
-        padding-right: 14px;
-        alignment: center;
-
-        Text {
-            text: root.label;
-            font-size: 13px;
-            font-weight: 500;
-            color: root.selected ? Theme.on-primary : Theme.on-surface-variant;
-            vertical-alignment: center;
-
-            animate color { duration: 250ms; }
-        }
-    }
-
-    TouchArea {
-        clicked => {
-            root.clicked();
-        }
-    }
-}
-
-// Make step: the working plan for the picked angle — hook, outline
-// checklist, description, tags; everything editable, saved as you go.
 component PlanContent inherits VerticalLayout {
     in property <string> topic;
     in property <string> kind;
@@ -652,59 +484,21 @@ component PlanContent inherits VerticalLayout {
     in-out property <string> plan-desc: "";
     in-out property <string> plan-tags: "";
     in property <[OutlineRow]> outline;
-    in property <int> status: 0;
-    callback back-requested();
     callback title-edited(string);
     callback hook-edited(string);
     callback desc-edited(string);
     callback tags-edited(string);
     callback outline-edited(int, string);
     callback outline-toggled(int);
-    callback status-changed(int);
+    in-out property <bool> show-details: false;
     callback copy-plan-requested();
 
     spacing: 12px;
 
-    HorizontalLayout {
-        spacing: 8px;
-
-        Rectangle {
-            width: 40px;
-            height: 40px;
-            border-radius: 20px;
-
-            IconGlyph {
-                x: 8px;
-                y: 8px;
-                source: Icons.back;
-                tint: Theme.on-surface;
-            }
-
-            TouchArea {
-                clicked => {
-                    root.back-requested();
-                }
-            }
-        }
-
-        VerticalLayout {
-            horizontal-stretch: 1;
-            spacing: 2px;
-
-            Text {
-                text: "Make your plan";
-                font-family: "Roboto Flex Expanded";
-                font-size: 20px;
-                font-weight: 600;
-                color: Theme.on-surface;
-            }
-
-            Text {
-                text: root.topic + " • " + root.kind;
-                font-size: 13px;
-                color: Theme.on-surface-variant;
-            }
-        }
+    Text {
+        text: root.topic + " · " + root.kind;
+        font-size: 13px;
+        color: Theme.on-surface-variant;
     }
 
     if root.loading: VerticalLayout {
@@ -870,119 +664,83 @@ component PlanContent inherits VerticalLayout {
             }
         }
 
-        VerticalLayout {
-            spacing: 6px;
-
-            Text {
-                text: "Description";
-                font-family: "Roboto Flex Expanded";
-                font-size: 13px;
-                font-weight: 600;
-                color: Theme.on-surface;
-            }
-
-            Rectangle {
-                height: 128px;
-                border-radius: 12px;
-                border-width: 1px;
-                border-color: Theme.outline-variant;
-                background: Theme.surface-low;
-
-                TextEdit {
-                    x: 2px;
-                    y: 2px;
-                    width: parent.width - 4px;
-                    height: parent.height - 4px;
-                    font-size: 14px;
-                    wrap: word-wrap;
-                    text <=> root.plan-desc;
-                    edited(t) => {
-                        root.desc-edited(t);
-                    }
-                }
+        TonalButton {
+            text: root.show-details ? "Hide description and hashtags" : "Add description and hashtags (optional)";
+            clicked => {
+                root.show-details = !root.show-details;
             }
         }
 
-        VerticalLayout {
-            spacing: 6px;
+        if root.show-details: VerticalLayout {
+            spacing: 14px;
 
-            Text {
-                text: "Hashtags";
-                font-family: "Roboto Flex Expanded";
-                font-size: 13px;
-                font-weight: 600;
-                color: Theme.on-surface;
-            }
+            VerticalLayout {
+                spacing: 6px;
 
-            Rectangle {
-                height: 48px;
-                border-radius: 12px;
-                border-width: 1px;
-                border-color: Theme.outline-variant;
-                background: Theme.surface-low;
+                Text {
+                    text: "Description";
+                    font-family: "Roboto Flex Expanded";
+                    font-size: 13px;
+                    font-weight: 600;
+                    color: Theme.on-surface;
+                }
 
-                TextInput {
-                    x: 14px;
-                    y: 14px;
-                    width: parent.width - 28px;
-                    height: 20px;
-                    font-size: 14px;
-                    color: Theme.primary;
-                    single-line: true;
-                    text <=> root.plan-tags;
-                    edited => {
-                        root.tags-edited(self.text);
+                Rectangle {
+                    height: 128px;
+                    border-radius: 12px;
+                    border-width: 1px;
+                    border-color: Theme.outline-variant;
+                    background: Theme.surface-low;
+
+                    TextEdit {
+                        x: 2px;
+                        y: 2px;
+                        width: parent.width - 4px;
+                        height: parent.height - 4px;
+                        font-size: 14px;
+                        wrap: word-wrap;
+                        text <=> root.plan-desc;
+                        edited(t) => {
+                            root.desc-edited(t);
+                        }
                     }
                 }
             }
-        }
 
-        VerticalLayout {
-            spacing: 6px;
+            VerticalLayout {
+                spacing: 6px;
 
-            Text {
-                text: "Board column";
-                font-family: "Roboto Flex Expanded";
-                font-size: 13px;
-                font-weight: 600;
-                color: Theme.on-surface;
-            }
-
-            HorizontalLayout {
-                spacing: 8px;
-
-                StatusChip {
-                    label: "Idea";
-                    selected: root.status == 0;
-                    clicked => {
-                        root.status-changed(0);
-                    }
+                Text {
+                    text: "Hashtags";
+                    font-family: "Roboto Flex Expanded";
+                    font-size: 13px;
+                    font-weight: 600;
+                    color: Theme.on-surface;
                 }
 
-                StatusChip {
-                    label: "Scripting";
-                    selected: root.status == 1;
-                    clicked => {
-                        root.status-changed(1);
-                    }
-                }
+                Rectangle {
+                    height: 48px;
+                    border-radius: 12px;
+                    border-width: 1px;
+                    border-color: Theme.outline-variant;
+                    background: Theme.surface-low;
 
-                StatusChip {
-                    label: "Ready";
-                    selected: root.status == 2;
-                    clicked => {
-                        root.status-changed(2);
-                    }
-                }
-
-                StatusChip {
-                    label: "Posted";
-                    selected: root.status == 3;
-                    clicked => {
-                        root.status-changed(3);
+                    TextInput {
+                        x: 14px;
+                        y: 14px;
+                        width: parent.width - 28px;
+                        height: 20px;
+                        font-size: 14px;
+                        color: Theme.primary;
+                        single-line: true;
+                        text <=> root.plan-tags;
+                        edited => {
+                            root.tags-edited(self.text);
+                        }
                     }
                 }
             }
+
         }
 
         FilledButton {
@@ -994,188 +752,46 @@ component PlanContent inherits VerticalLayout {
     }
 }
 
-component BoardCard inherits Rectangle {
+component SavedIdeaCard inherits Rectangle {
     in property <string> topic;
     in property <string> title;
     in property <string> kind;
     in property <string> updated;
-    in property <bool> can-left: false;
-    in property <bool> can-right: false;
     callback clicked();
-    callback move-left();
-    callback move-right();
 
+    height: 104px;
     border-radius: 16px;
     background: Theme.surface-low;
 
-    TouchArea {
-        clicked => {
-            root.clicked();
-        }
-    }
-
     VerticalLayout {
-        padding: 12px;
+        padding: 16px;
         spacing: 4px;
 
         Text {
             text: root.topic;
-            font-size: 14px;
+            font-family: "Roboto Flex Expanded";
+            font-size: 15px;
             font-weight: 600;
             color: Theme.on-surface;
         }
 
         Text {
             text: root.title;
-            font-size: 13px;
+            font-size: 14px;
             color: Theme.on-surface-variant;
             wrap: word-wrap;
         }
 
-        HorizontalLayout {
-            spacing: 8px;
-
-            Text {
-                text: root.kind;
-                font-size: 11px;
-                font-weight: 600;
-                color: Theme.primary;
-            }
-
-            Rectangle {
-                horizontal-stretch: 1;
-                background: transparent;
-            }
-
-            Text {
-                text: root.updated;
-                font-size: 11px;
-                color: Theme.on-surface-variant;
-            }
-        }
-
-        HorizontalLayout {
-            spacing: 8px;
-
-            if root.can-left: Rectangle {
-                height: 28px;
-                border-radius: 14px;
-                background: Theme.surface-container;
-
-                HorizontalLayout {
-                    padding-left: 12px;
-                    padding-right: 12px;
-                    alignment: center;
-
-                    Text {
-                        text: "‹ Back";
-                        font-size: 12px;
-                        font-weight: 500;
-                        color: Theme.on-surface;
-                        vertical-alignment: center;
-                    }
-                }
-
-                TouchArea {
-                    clicked => {
-                        root.move-left();
-                    }
-                }
-            }
-
-            if root.can-right: Rectangle {
-                height: 28px;
-                border-radius: 14px;
-                background: Theme.surface-container;
-
-                HorizontalLayout {
-                    padding-left: 12px;
-                    padding-right: 12px;
-                    alignment: center;
-
-                    Text {
-                        text: "Forward ›";
-                        font-size: 12px;
-                        font-weight: 500;
-                        color: Theme.on-surface;
-                        vertical-alignment: center;
-                    }
-                }
-
-                TouchArea {
-                    clicked => {
-                        root.move-right();
-                    }
-                }
-            }
-        }
-    }
-}
-
-component BoardColumn inherits VerticalLayout {
-    in property <string> label;
-    in property <int> index: 0;
-    in property <[ProjectRow]> board;
-    in property <length> col-width: 260px;
-    callback open-project(string);
-    callback board-move(string, int);
-
-    width: root.col-width;
-    spacing: 8px;
-
-    HorizontalLayout {
-        spacing: 8px;
-
-        Rectangle {
-            width: 22px;
-            height: 22px;
-            background: transparent;
-
-            Rectangle {
-                x: 6px;
-                y: 6px;
-                width: 10px;
-                height: 10px;
-                border-radius: 5px;
-                background: Theme.primary;
-            }
-        }
-
         Text {
-            text: root.label;
-            font-family: "Roboto Flex Expanded";
-            font-size: 14px;
-            font-weight: 600;
-            color: Theme.on-surface;
-            vertical-alignment: center;
+            text: root.kind + " · " + root.updated;
+            font-size: 12px;
+            color: Theme.on-surface-variant;
         }
     }
 
-    ScrollView {
-        height: 480px;
-
-        VerticalLayout {
-            alignment: start;
-            spacing: 8px;
-
-            for row in root.board: BoardCard {
-                visible: row.status == root.index;
-                topic: row.topic;
-                title: row.title;
-                kind: row.kind;
-                updated: row.updated;
-                can-left: root.index > 0;
-                can-right: root.index < 3;
-                clicked => {
-                    root.open-project(row.id);
-                }
-                move-left => {
-                    root.board-move(row.id, -1);
-                }
-                move-right => {
-                    root.board-move(row.id, 1);
-                }
-            }
+    TouchArea {
+        clicked => {
+            root.clicked();
         }
     }
 }
@@ -1184,84 +800,40 @@ component LibraryContent inherits VerticalLayout {
     in property <[ProjectRow]> board;
     in property <bool> is-empty: true;
     callback open-project(string);
-    callback board-move(string, int);
 
     alignment: start;
     spacing: 12px;
 
     Text {
-        text: "Your board";
+        text: "Saved ideas";
         font-family: "Roboto Flex Expanded";
-        font-size: 20px;
+        font-size: 22px;
         font-weight: 600;
         color: Theme.on-surface;
     }
 
     Text {
-        text: "Ideas become videos here. Tap a card to open its plan.";
-        font-size: 13px;
+        text: "Pick up where you left off.";
+        font-size: 14px;
         color: Theme.on-surface-variant;
     }
 
     if root.is-empty: Text {
-        text: "No projects yet — pick an angle on the Create tab and it lands here.";
-        font-size: 13px;
+        text: "Your saved ideas will show up here.";
+        font-size: 14px;
         color: Theme.on-surface-variant;
-        wrap: word-wrap;
     }
 
-    ScrollView {
-        height: 540px;
+    VerticalLayout {
+        spacing: 8px;
 
-        HorizontalLayout {
-            spacing: 12px;
-
-            BoardColumn {
-                label: "Idea";
-                index: 0;
-                board: root.board;
-                open-project(id) => {
-                    root.open-project(id);
-                }
-                board-move(id, d) => {
-                    root.board-move(id, d);
-                }
-            }
-
-            BoardColumn {
-                label: "Scripting";
-                index: 1;
-                board: root.board;
-                open-project(id) => {
-                    root.open-project(id);
-                }
-                board-move(id, d) => {
-                    root.board-move(id, d);
-                }
-            }
-
-            BoardColumn {
-                label: "Ready";
-                index: 2;
-                board: root.board;
-                open-project(id) => {
-                    root.open-project(id);
-                }
-                board-move(id, d) => {
-                    root.board-move(id, d);
-                }
-            }
-
-            BoardColumn {
-                label: "Posted";
-                index: 3;
-                board: root.board;
-                open-project(id) => {
-                    root.open-project(id);
-                }
-                board-move(id, d) => {
-                    root.board-move(id, d);
-                }
+        for row in root.board: SavedIdeaCard {
+            topic: row.topic;
+            title: row.title;
+            kind: row.kind;
+            updated: row.updated;
+            clicked => {
+                root.open-project(row.id);
             }
         }
     }
@@ -1450,7 +1022,7 @@ export component AppWindow inherits Window {
     in-out property <bool> show-results: false;
     in-out property <bool> saved-package: false;
     in-out property <string> topic-text: "";
-    in-out property <int> topic-type: 1;    // 0 Song, 1 Film
+    in-out property <int> topic-type: 2;    // 2 = infer/use general topic
     in-out property <int> video-angle: 0;   // 0 Explainer, 1 Review, 2 Theory
 
     // Generated package (set from Rust on generate).
@@ -1477,14 +1049,17 @@ export component AppWindow inherits Window {
     in-out property <bool> nudge-busy: false;
     in-out property <string> angle-kind-0: "";
     in-out property <string> angle-title-0: "";
+    in-out property <string> angle-reason-0: "";
     in-out property <string> angle-meta-0: "";
     in-out property <image> angle-thumb-0;
     in-out property <string> angle-kind-1: "";
     in-out property <string> angle-title-1: "";
+    in-out property <string> angle-reason-1: "";
     in-out property <string> angle-meta-1: "";
     in-out property <image> angle-thumb-1;
     in-out property <string> angle-kind-2: "";
     in-out property <string> angle-title-2: "";
+    in-out property <string> angle-reason-2: "";
     in-out property <string> angle-meta-2: "";
     in-out property <image> angle-thumb-2;
 
@@ -1500,7 +1075,6 @@ export component AppWindow inherits Window {
     in-out property <string> plan-desc: "";
     in-out property <string> plan-tags: "";
     in-out property <[OutlineRow]> plan-outline;
-    in-out property <int> plan-status: 0;
     in-out property <[ProjectRow]> board;
     in-out property <bool> board-empty: true;
 
@@ -1524,8 +1098,6 @@ export component AppWindow inherits Window {
     callback plan-set-tags(string);
     callback outline-edited(int, string);
     callback outline-toggled(int);
-    callback plan-set-status(int);
-    callback board-move(string, int);
     callback copy-plan();
 
     Timer {
@@ -1557,7 +1129,7 @@ export component AppWindow inherits Window {
 
     function do-generate() {
         if (root.topic-text == "") {
-            root.show-snackbar("Enter a song or film first");
+            root.show-snackbar("Enter a topic first");
             return;
         }
         root.generate(root.topic-text, root.topic-type, root.video-angle, root.mood);
@@ -1569,9 +1141,10 @@ export component AppWindow inherits Window {
 
     function start-search() {
         if (root.topic-text == "") {
-            root.show-snackbar("Enter a song or film first");
+            root.show-snackbar("Enter a topic first");
             return;
         }
+        root.topic-type = 2;
         root.show-angles = true;
         root.show-results = false;
         root.angles-loading = true;
@@ -1588,18 +1161,11 @@ export component AppWindow inherits Window {
     }
 
     function on-trailing() {
-        if (root.destination == 1) {
-            root.topic-text = "";
-            root.show-results = false;
-            root.destination = 0;
-        } else if (root.destination == 2) {
-            root.show-snackbar("History editing is coming soon");
-        } else if (root.show-results) {
-            root.saved-package = !root.saved-package;
-            root.show-snackbar(root.saved-package ? "Saved to Library" : "Removed from Library");
-        } else {
-            root.destination = 2;
-        }
+        root.topic-text = "";
+        root.show-results = false;
+        root.show-angles = false;
+        root.show-plan = false;
+        root.destination = 0;
     }
 
     function on-copy(text: string, msg: string) {
@@ -1616,9 +1182,19 @@ export component AppWindow inherits Window {
 
         if root.width >= 600px: NavigationRail {
             selected <=> root.destination;
+            destination-selected(d) => {
+                root.destination = d;
+                root.show-plan = false;
+                root.plan-from-library = false;
+                root.show-angles = false;
+                root.show-results = false;
+            }
             new-idea => {
                 root.topic-text = "";
                 root.show-results = false;
+                root.show-angles = false;
+                root.show-plan = false;
+                root.plan-from-library = false;
                 root.destination = 0;
             }
             theme-clicked => {
@@ -1631,11 +1207,12 @@ export component AppWindow inherits Window {
             spacing: 0px;
 
             if root.width < 600px: TopAppBar {
-                title: root.show-plan ? "Your plan" : root.destination == 1 ? "Library" : root.destination == 2 ? "History" : (root.show-angles ? "Pick an angle" : root.show-results ? "Your package" : "IdeaBox");
+                title: root.show-plan ? "Your plan" : root.destination == 1 ? "Library" : (root.show-angles ? "Your ideas" : root.show-results ? "Your package" : "IdeaBox");
                 show-logo: root.destination == 0 && !root.show-results && !root.show-angles && !root.show-plan;
                 show-back: (root.destination == 0 && (root.show-results || root.show-angles)) || root.show-plan;
-                trailing-icon: root.destination == 1 ? Icons.add : root.destination == 2 ? Icons.edit : (root.show-results ? Icons.bookmark : Icons.history);
-                trailing-tint: root.destination == 0 && root.show-results && root.saved-package ? Theme.primary : Theme.on-surface-variant;
+                trailing-icon: Icons.add;
+                show-trailing: root.destination == 1;
+                trailing-tint: Theme.on-surface-variant;
                 show-theme-toggle: root.destination == 0 && !root.show-results && !root.show-angles && !root.show-plan;
                 back-clicked => {
                     if (root.show-plan) {
@@ -1654,7 +1231,7 @@ export component AppWindow inherits Window {
             }
 
             // Compact Create (input)
-            if root.width < 600px && root.destination == 0 && !root.show-results && !root.show-angles: ScrollView {
+            if root.width < 600px && root.destination == 0 && !root.show-results && !root.show-angles && !root.show-plan: ScrollView {
                 opacity: 0;
                 animate opacity { duration: 240ms; easing: ease-out; }
                 init => {
@@ -1669,9 +1246,7 @@ export component AppWindow inherits Window {
 
                     CreateForm {
                         topic-text <=> root.topic-text;
-                                mood <=> root.mood;
                         topic-type <=> root.topic-type;
-                        video-angle <=> root.video-angle;
                         generate-requested => {
                             root.start-search();
                         }
@@ -1700,19 +1275,19 @@ export component AppWindow inherits Window {
                         nudge-busy: root.nudge-busy;
                         kind-0: root.angle-kind-0;
                         title-0: root.angle-title-0;
+                        reason-0: root.angle-reason-0;
                         meta-0: root.angle-meta-0;
                         thumb-0: root.angle-thumb-0;
                         kind-1: root.angle-kind-1;
                         title-1: root.angle-title-1;
+                        reason-1: root.angle-reason-1;
                         meta-1: root.angle-meta-1;
                         thumb-1: root.angle-thumb-1;
                         kind-2: root.angle-kind-2;
                         title-2: root.angle-title-2;
+                        reason-2: root.angle-reason-2;
                         meta-2: root.angle-meta-2;
                         thumb-2: root.angle-thumb-2;
-                        back-requested => {
-                            root.show-angles = false;
-                        }
                         apply-nudge(n) => {
                             root.nudge-busy = true;
                             root.apply-nudge(n);
@@ -1728,7 +1303,7 @@ export component AppWindow inherits Window {
             }
 
             // Make plan (from angles or library)
-            if root.width < 600px && root.destination != 2 && root.show-plan: ScrollView {
+            if root.width < 600px && root.destination == 0 && root.show-plan: ScrollView {
                 opacity: 0;
                 animate opacity { duration: 240ms; easing: ease-out; }
                 init => {
@@ -1750,10 +1325,6 @@ export component AppWindow inherits Window {
                         plan-desc <=> root.plan-desc;
                         plan-tags <=> root.plan-tags;
                         outline: root.plan-outline;
-                        status: root.plan-status;
-                        back-requested => {
-                            root.plan-back();
-                        }
                         title-edited(t) => {
                             root.plan-set-title(t);
                         }
@@ -1771,9 +1342,6 @@ export component AppWindow inherits Window {
                         }
                         outline-toggled(i) => {
                             root.outline-toggled(i);
-                        }
-                        status-changed(i) => {
-                            root.plan-set-status(i);
                         }
                         copy-plan-requested => {
                             root.copy-plan();
@@ -1879,11 +1447,9 @@ export component AppWindow inherits Window {
                         is-empty: root.board-empty;
                         open-project(id) => {
                             root.plan-from-library = true;
+                            root.destination = 0;
                             root.show-plan = true;
                             root.open-project(id);
-                        }
-                        board-move(id, d) => {
-                            root.board-move(id, d);
                         }
                     }
                 }
@@ -1956,13 +1522,10 @@ export component AppWindow inherits Window {
                             }
 
                             CreateForm {
-                                show-artwork: false;
                                 backdrop: Theme.surface-low;
                                 recent-fill: Theme.surface-container;
                                 topic-text <=> root.topic-text;
-                                mood <=> root.mood;
                                 topic-type <=> root.topic-type;
-                                video-angle <=> root.video-angle;
                                 generate-requested => {
                                     root.start-search();
                                 }
@@ -1984,10 +1547,6 @@ export component AppWindow inherits Window {
                         plan-desc <=> root.plan-desc;
                         plan-tags <=> root.plan-tags;
                         outline: root.plan-outline;
-                        status: root.plan-status;
-                        back-requested => {
-                            root.plan-back();
-                        }
                         title-edited(t) => {
                             root.plan-set-title(t);
                         }
@@ -2006,9 +1565,6 @@ export component AppWindow inherits Window {
                         outline-toggled(i) => {
                             root.outline-toggled(i);
                         }
-                        status-changed(i) => {
-                            root.plan-set-status(i);
-                        }
                         copy-plan-requested => {
                             root.copy-plan();
                         }
@@ -2026,19 +1582,19 @@ export component AppWindow inherits Window {
                         nudge-busy: root.nudge-busy;
                         kind-0: root.angle-kind-0;
                         title-0: root.angle-title-0;
+                        reason-0: root.angle-reason-0;
                         meta-0: root.angle-meta-0;
                         thumb-0: root.angle-thumb-0;
                         kind-1: root.angle-kind-1;
                         title-1: root.angle-title-1;
+                        reason-1: root.angle-reason-1;
                         meta-1: root.angle-meta-1;
                         thumb-1: root.angle-thumb-1;
                         kind-2: root.angle-kind-2;
                         title-2: root.angle-title-2;
+                        reason-2: root.angle-reason-2;
                         meta-2: root.angle-meta-2;
                         thumb-2: root.angle-thumb-2;
-                        back-requested => {
-                            root.show-angles = false;
-                        }
                         apply-nudge(n) => {
                             root.nudge-busy = true;
                             root.apply-nudge(n);
@@ -2114,17 +1670,8 @@ export component AppWindow inherits Window {
                         alignment: center;
                         spacing: 16px;
 
-                        MediaArtwork {
-                            width: 336px;
-                            height: 180px;
-                            corner-radius: 16px;
-                            mood: root.mood;
-                            eyebrow: "YOUR NEXT PACKAGE";
-                            headline: "Made to be clicked";
-                        }
-
                         Text {
-                            text: "Your package will appear here";
+                            text: "Your three ideas will appear here";
                             font-family: "Roboto Flex Expanded";
                             font-size: 16px;
                             font-weight: 600;
@@ -2133,7 +1680,7 @@ export component AppWindow inherits Window {
                         }
 
                         Text {
-                            text: "Generate ideas to see titles, a description and hashtags.";
+                            text: "Enter a topic to find an idea worth making.";
                             font-size: 12px;
                             color: Theme.on-surface-variant;
                             horizontal-alignment: center;
@@ -2172,7 +1719,7 @@ export component AppWindow inherits Window {
                     }
 
                     VerticalLayout {
-                        width: min(1150px, root.width - 176px);
+                        width: min(760px, root.width - 176px);
 
                         LibraryContent {
                             board: root.board;
@@ -2182,9 +1729,6 @@ export component AppWindow inherits Window {
                                 root.destination = 0;
                                 root.show-plan = true;
                                 root.open-project(id);
-                            }
-                            board-move(id, d) => {
-                                root.board-move(id, d);
                             }
                         }
                     }
@@ -2232,6 +1776,13 @@ export component AppWindow inherits Window {
 
             if root.width < 600px: NavigationBar {
                 selected <=> root.destination;
+                destination-selected(d) => {
+                    root.destination = d;
+                    root.show-plan = false;
+                    root.plan-from-library = false;
+                    root.show-angles = false;
+                    root.show-results = false;
+                }
             }
         }
     }

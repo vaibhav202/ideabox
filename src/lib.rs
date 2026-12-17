@@ -202,20 +202,16 @@ fn user_message(error: &ureq::Error) -> String {
 struct RemoteAngle {
     #[serde(default)]
     kind: String,
-    #[serde(default, rename = "videoId")]
-    video_id: String,
+    #[serde(default)]
+    reason: String,
+    #[serde(default, rename = "sourceTitle")]
+    source_title: String,
     #[serde(default)]
     title: String,
     #[serde(default, rename = "channelTitle")]
     channel_title: String,
     #[serde(default)]
     thumbnail: String,
-    #[serde(default)]
-    views: u64,
-    #[serde(default, rename = "viewsPerDay")]
-    views_per_day: u64,
-    #[serde(default, rename = "publishedAt")]
-    published_at: String,
 }
 
 #[derive(Default, serde::Deserialize)]
@@ -232,79 +228,15 @@ struct RemoteNudge {
     title: String,
 }
 
-fn format_views(views: u64) -> String {
-    if views >= 1_000_000 {
-        format!("{:.1}M views", views as f64 / 1_000_000.0)
-    } else if views >= 1_000 {
-        format!("{:.1}K views", views as f64 / 1_000.0)
-    } else {
-        format!("{views} views")
-    }
-}
-
-/// Days-from-civil (Howard Hinnant's algorithm); no chrono dependency.
-fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
-    let y = if m <= 2 { y - 1 } else { y };
-    let era = if y >= 0 { y } else { y - 399 } / 400;
-    let yoe = y - era * 400;
-    let mp = if m > 2 { m - 3 } else { m + 9 };
-    let doy = (153 * mp + 2) / 5 + d - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    era * 146_097 + doe - 719_468
-}
-
-fn current_date() -> (i64, i64, i64) {
-    let secs = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs() as i64)
-        .unwrap_or(0);
-    let z = secs.div_euclid(86_400) + 719_468;
-    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
-    let doe = z - era * 146_097;
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let y = yoe + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    (if m <= 2 { y + 1 } else { y }, m, d)
-}
-
-fn format_age(published_at: &str) -> String {
-    let Some(date) = published_at.split('T').next() else {
-        return String::new();
-    };
-    let parts: Vec<i64> = date.split('-').filter_map(|p| p.parse().ok()).collect();
-    if parts.len() != 3 {
-        return String::new();
-    }
-    let (ty, tm, td) = current_date();
-    let days = (days_from_civil(ty, tm, td) - days_from_civil(parts[0], parts[1], parts[2])).max(0);
-    if days == 0 {
-        "today".into()
-    } else if days == 1 {
-        "1 day ago".into()
-    } else if days < 30 {
-        format!("{days} days ago")
-    } else if days < 365 {
-        format!("{} months ago", days / 30)
-    } else {
-        let years = days / 365;
-        if years == 1 {
-            "1 year ago".into()
-        } else {
-            format!("{years} years ago")
-        }
-    }
-}
-
-fn kind_label(kind: &str) -> &'static str {
+fn kind_label(kind: &str) -> String {
     match kind {
-        "proven" => "Proven",
-        "rising" => "Rising",
-        "untried" => "Untried",
-        _ => "Angle",
+        "proven" => "Video idea",
+        "rising" => "Video idea",
+        "untried" => "Video idea",
+        "" => "Video idea",
+        other => other,
     }
+    .to_string()
 }
 
 fn search_error_message(error_field: &str) -> String {
@@ -322,21 +254,24 @@ fn try_search_angles(topic: &str, topic_type: i32) -> Result<Vec<RemoteAngle>, S
     };
     let body = serde_json::json!({
         "topic": topic.trim(),
-        "type": if topic_type == 0 { "song" } else { "film" },
+        "type": match topic_type { 0 => "song", 1 => "film", _ => "topic" },
     });
     let resp = match ureq::post(&format!("{base}/search"))
         .timeout(std::time::Duration::from_secs(15))
         .send_json(body)
     {
         Ok(r) => r,
+        Err(ureq::Error::Status(status, response)) => {
+            let remote: RemoteSearch = response.into_json().unwrap_or_default();
+            eprintln!("ideabox search returned HTTP {status}: {}", remote.error);
+            if !remote.error.is_empty() {
+                return Err(search_error_message(&remote.error));
+            }
+            return Err("Search hiccup — check your connection and retry".to_string());
+        }
         Err(e) => {
             eprintln!("ideabox search request failed: {e:?}");
-            return Err(match &e {
-                ureq::Error::Status(..) => {
-                    "Search hiccup — check your connection and retry".to_string()
-                }
-                _ => "No connection — search needs internet".to_string(),
-            });
+            return Err("No connection — search needs internet".to_string());
         }
     };
     let remote: RemoteSearch = match resp.into_json() {
@@ -404,17 +339,10 @@ fn apply_angle(
     thumb: Option<(u32, u32, Vec<u8>)>,
 ) {
     let kind = kind_label(&angle.kind);
-    let age = format_age(&angle.published_at);
-    let meta = if age.is_empty() {
-        format!("{} • {}", angle.channel_title, format_views(angle.views))
-    } else {
-        format!(
-            "{} • {} • {}",
-            angle.channel_title,
-            format_views(angle.views),
-            age
-        )
-    };
+    let meta = format!(
+        "Inspired by: {} · {}",
+        angle.source_title, angle.channel_title
+    );
     let img = match thumb {
         Some((w, h, raw)) => {
             let mut buf = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::new(w, h);
@@ -427,18 +355,21 @@ fn apply_angle(
         0 => {
             ui.set_angle_kind_0(kind.into());
             ui.set_angle_title_0(angle.title.clone().into());
+            ui.set_angle_reason_0(angle.reason.clone().into());
             ui.set_angle_meta_0(meta.into());
             ui.set_angle_thumb_0(img);
         }
         1 => {
             ui.set_angle_kind_1(kind.into());
             ui.set_angle_title_1(angle.title.clone().into());
+            ui.set_angle_reason_1(angle.reason.clone().into());
             ui.set_angle_meta_1(meta.into());
             ui.set_angle_thumb_1(img);
         }
         _ => {
             ui.set_angle_kind_2(kind.into());
             ui.set_angle_title_2(angle.title.clone().into());
+            ui.set_angle_reason_2(angle.reason.clone().into());
             ui.set_angle_meta_2(meta.into());
             ui.set_angle_thumb_2(img);
         }
@@ -476,9 +407,7 @@ fn fetch_nudge(title: &str, nudge: &str) -> String {
         .send_json(body)
     {
         Ok(r) => match r.into_json::<RemoteNudge>() {
-            Ok(v) if !v.title.trim().is_empty() => {
-                v.title.trim().chars().take(100).collect()
-            }
+            Ok(v) if !v.title.trim().is_empty() => v.title.trim().chars().take(100).collect(),
             _ => template_nudge(title, nudge),
         },
         Err(e) => {
@@ -556,10 +485,18 @@ fn try_fetch_remote_package(
     let mut sets = Vec::new();
     for (i, rs) in raw_sets.into_iter().take(5).enumerate() {
         let template = &templates[i % templates.len()];
-        let title_raw = rs.title.or_else(|| {
-            rs.titles
-                .and_then(|mut v| if v.is_empty() { None } else { Some(v.remove(0)) })
-        }).unwrap_or_default();
+        let title_raw = rs
+            .title
+            .or_else(|| {
+                rs.titles.and_then(|mut v| {
+                    if v.is_empty() {
+                        None
+                    } else {
+                        Some(v.remove(0))
+                    }
+                })
+            })
+            .unwrap_or_default();
         let title: String = title_raw.trim().chars().take(100).collect();
         if title.is_empty() || rs.description.trim().is_empty() {
             continue;
@@ -612,12 +549,7 @@ fn apply_set(ui: &AppWindow, package: &Package) {
     ui.set_hashtag_count(i32::try_from(package.hashtags.len()).unwrap_or(i32::MAX));
     ui.set_hashtags_text(package.hashtags.join(" ").into());
     ui.set_description(package.description.clone().into());
-    let tags: Vec<SharedString> = package
-        .hashtags
-        .iter()
-        .cloned()
-        .map(Into::into)
-        .collect();
+    let tags: Vec<SharedString> = package.hashtags.iter().cloned().map(Into::into).collect();
     ui.set_hashtags(ModelRc::new(VecModel::from(tags)));
     ui.set_has_package(true);
     ui.set_package_loading(false);
@@ -810,36 +742,22 @@ fn setup_window() -> AppWindow {
             return;
         };
         let topic = ui.get_topic_text().to_string();
-        let topic_type = ui.get_topic_type();
-        let video_angle = ui.get_video_angle();
-        let mood = ui.get_mood();
         let weak = weak_plan.clone();
         let projects = projects_plan.clone();
         let current = current_plan.clone();
         std::thread::spawn(move || {
-            let (hook, outline, description, hashtags, notice) = fetch_plan(
-                &topic,
-                &angle.title,
-                topic_type,
-                video_angle,
-                mood,
-                &angle.kind,
-                &angle.title,
-            );
+            let (hook, outline, description, hashtags, notice) =
+                fetch_plan(&topic, &angle.title, &angle.kind, &angle.source_title);
             let project = Project {
                 id: now_millis().to_string(),
                 topic: topic.clone(),
-                topic_type,
-                video_angle,
-                mood,
                 angle_kind: angle.kind.clone(),
-                source_title: angle.title.clone(),
+                source_title: angle.source_title.clone(),
                 title: angle.title.clone(),
                 hook,
                 outline: outline.into_iter().map(|s| (s, false)).collect(),
                 description,
                 hashtags,
-                status: 0,
                 updated_at: now_millis(),
             };
             {
@@ -932,43 +850,11 @@ fn setup_window() -> AppWindow {
             }
         });
         if let Some(ui) = weak_ot.upgrade() {
-            let id = current_ot
-                .lock()
-                .unwrap_or_else(|p| p.into_inner())
-                .clone();
+            let id = current_ot.lock().unwrap_or_else(|p| p.into_inner()).clone();
             let guard = projects_ot.lock().unwrap_or_else(|p| p.into_inner());
-            if let Some(p) = guard
-                .iter()
-                .find(|p| Some(&p.id) == id.as_ref())
-            {
+            if let Some(p) = guard.iter().find(|p| Some(&p.id) == id.as_ref()) {
                 apply_outline(&ui, p);
             }
-            push_board(&ui, &guard);
-        }
-    });
-    let weak_ps = ui.as_weak();
-    let projects_ps = projects_state.clone();
-    let current_ps = current_state.clone();
-    ui.on_plan_set_status(move |status| {
-        let status = status.clamp(0, 3);
-        mutate_current(&projects_ps, &current_ps, move |p| p.status = status);
-        if let Some(ui) = weak_ps.upgrade() {
-            ui.set_plan_status(status);
-            let guard = projects_ps.lock().unwrap_or_else(|p| p.into_inner());
-            push_board(&ui, &guard);
-        }
-    });
-    let weak_bm = ui.as_weak();
-    let projects_bm = projects_state.clone();
-    ui.on_board_move(move |id, delta| {
-        let id = id.to_string();
-        let mut guard = projects_bm.lock().unwrap_or_else(|p| p.into_inner());
-        if let Some(p) = guard.iter_mut().find(|p| p.id == id) {
-            p.status = (p.status + delta).clamp(0, 3);
-            p.updated_at = now_millis();
-            save_projects(&guard);
-        }
-        if let Some(ui) = weak_bm.upgrade() {
             push_board(&ui, &guard);
         }
     });
@@ -976,33 +862,33 @@ fn setup_window() -> AppWindow {
     let projects_cp = projects_state.clone();
     let current_cp = current_state.clone();
     ui.on_copy_plan(move || {
-        let id = current_cp
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .clone();
+        let id = current_cp.lock().unwrap_or_else(|p| p.into_inner()).clone();
         let text = {
             let guard = projects_cp.lock().unwrap_or_else(|p| p.into_inner());
-            guard
-                .iter()
-                .find(|p| Some(&p.id) == id.as_ref())
-                .map(|p| {
-                    let steps: Vec<String> = p
-                        .outline
-                        .iter()
-                        .enumerate()
-                        .map(|(i, (t, done))| {
-                            format!("{} {}. {}{}", i + 1, t, if *done { " [done]" } else { "" }, "")
-                        })
-                        .collect();
-                    format!(
-                        "{}\n\nHook: {}\n\nOutline:\n{}\n\n{}\n\n{}",
-                        p.title,
-                        p.hook,
-                        steps.join("\n"),
-                        p.description,
-                        p.hashtags.join(" ")
-                    )
-                })
+            guard.iter().find(|p| Some(&p.id) == id.as_ref()).map(|p| {
+                let steps: Vec<String> = p
+                    .outline
+                    .iter()
+                    .enumerate()
+                    .map(|(i, (t, done))| {
+                        format!(
+                            "{} {}. {}{}",
+                            i + 1,
+                            t,
+                            if *done { " [done]" } else { "" },
+                            ""
+                        )
+                    })
+                    .collect();
+                format!(
+                    "{}\n\nHook: {}\n\nOutline:\n{}\n\n{}\n\n{}",
+                    p.title,
+                    p.hook,
+                    steps.join("\n"),
+                    p.description,
+                    p.hashtags.join(" ")
+                )
+            })
         };
         if let (Some(text), Some(ui)) = (text, weak_cp.upgrade()) {
             ui.invoke_copy_text(text.into());
@@ -1131,7 +1017,6 @@ fn generate_palettes(
 }
 
 fn apply_palettes(theme: &Theme, primary: (u8, u8, u8), secondary: (u8, u8, u8)) {
-    use slint::ComponentHandle;
     let [light, dark] = generate_palettes(primary, secondary);
     let c = |v: (u8, u8, u8)| slint::Color::from_rgb_u8(v.0, v.1, v.2);
     theme.set_primary_light(c(light[0]));
@@ -1174,9 +1059,6 @@ fn apply_palettes(theme: &Theme, primary: (u8, u8, u8), secondary: (u8, u8, u8))
 struct Project {
     id: String,
     topic: String,
-    topic_type: i32,
-    video_angle: i32,
-    mood: i32,
     angle_kind: String,
     source_title: String,
     title: String,
@@ -1184,13 +1066,12 @@ struct Project {
     outline: Vec<(String, bool)>,
     description: String,
     hashtags: Vec<String>,
-    /// 0 = Idea, 1 = Scripting, 2 = Ready, 3 = Posted
-    status: i32,
     updated_at: i64,
 }
 
 static STORE_PATH: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
 
+#[cfg(target_os = "android")]
 fn init_store_path(path: std::path::PathBuf) {
     let _ = STORE_PATH.set(path);
 }
@@ -1268,10 +1149,7 @@ fn mutate_current(
     current: &Arc<std::sync::Mutex<Option<String>>>,
     f: impl FnOnce(&mut Project),
 ) {
-    let id = current
-        .lock()
-        .unwrap_or_else(|p| p.into_inner())
-        .clone();
+    let id = current.lock().unwrap_or_else(|p| p.into_inner()).clone();
     let Some(id) = id else { return };
     let mut guard = projects.lock().unwrap_or_else(|p| p.into_inner());
     if let Some(p) = guard.iter_mut().find(|p| p.id == id) {
@@ -1291,7 +1169,6 @@ fn push_board(ui: &AppWindow, projects: &[Project]) {
             topic: p.topic.clone().into(),
             title: p.title.clone().into(),
             kind: kind_label(&p.angle_kind).into(),
-            status: p.status,
             updated: format_updated(p.updated_at).into(),
         })
         .collect();
@@ -1319,7 +1196,6 @@ fn apply_plan(ui: &AppWindow, project: &Project) {
     ui.set_plan_hook(project.hook.clone().into());
     ui.set_plan_desc(project.description.clone().into());
     ui.set_plan_tags(project.hashtags.join(" ").into());
-    ui.set_plan_status(project.status);
     apply_outline(ui, project);
     ui.set_plan_loading(false);
 }
@@ -1336,28 +1212,21 @@ struct RemotePlan {
     description: String,
     #[serde(default)]
     hashtags: Vec<String>,
-    #[serde(default)]
-    error: String,
 }
 
 fn template_plan(
     topic: &str,
     title: &str,
-    topic_type: i32,
-    angle: i32,
+    angle_kind: &str,
 ) -> (String, Vec<String>, String, Vec<String>) {
-    let angle_name = ANGLE_NAMES.get(angle as usize).copied().unwrap_or("Explainer");
-    let hook = match angle {
-        1 => format!(
-            "Everyone has an opinion on {topic} — but most reviews miss the one moment that decides everything. In the next fifteen seconds, I'll show you that moment."
-        ),
-        2 => format!(
-            "You've heard {topic} a hundred times. But there's a theory about it that, once you see it, you can't unsee it — let me show you."
-        ),
-        _ => format!(
-            "There's one thing about {topic} that changes everything once you hear it — and in the next fifteen seconds, I'll show you exactly what it is."
-        ),
+    let angle_name = if angle_kind.trim().is_empty() {
+        "video idea"
+    } else {
+        angle_kind.trim()
     };
+    let hook = format!(
+        "What if the detail you have overlooked in {topic} is the one that changes how you see it? Let's follow that thread and find out."
+    );
     let beats: [&str; 3] = [
         "One story to open: the stakes of the topic",
         "The detail everyone gets wrong",
@@ -1372,17 +1241,12 @@ fn template_plan(
         "Payoff + call to action".to_string(),
     ];
     let description = format!(
-        "{title} — a {angle_name} of {topic}. We go past the surface into the moments, choices, and details that actually make it work, and why it still hits today. Stick around for the part most people miss."
+        "{title} — a video about {topic}, told through the angle: {angle_name}. We follow the details that make the subject worth exploring and give viewers a clear reason to keep watching."
     );
     let topic_tag: String = topic.chars().filter(|c| c.is_alphanumeric()).collect();
     let mut hashtags = vec![
         format!("#{topic_tag}"),
-        if topic_type == 0 {
-            "#MusicExplained".to_string()
-        } else {
-            "#FilmAnalysis".to_string()
-        },
-        format!("#{angle_name}"),
+        "#VideoIdeas".to_string(),
         "#YouTubeIdeas".to_string(),
     ];
     hashtags.dedup();
@@ -1393,38 +1257,27 @@ fn template_plan(
 fn fetch_plan(
     topic: &str,
     title: &str,
-    topic_type: i32,
-    angle: i32,
-    mood: i32,
     angle_kind: &str,
     source_title: &str,
 ) -> (String, Vec<String>, String, Vec<String>, Option<String>) {
     let template = || {
-        let (h, o, d, t) = template_plan(topic, title, topic_type, angle);
+        let (h, o, d, t) = template_plan(topic, title, angle_kind);
         (h, o, d, t, None)
     };
     let Some(base) = option_env!("IDEABOX_BACKEND_URL") else {
         return template();
     };
-    let angle_name = ANGLE_NAMES
-        .get(angle as usize)
-        .copied()
-        .unwrap_or("Explainer");
-    let mood_name = ["space mystery", "golden hour", "neon city"]
-        .get(mood as usize)
-        .copied()
-        .unwrap_or("space mystery");
     let body = serde_json::json!({
         "topic": topic.trim(),
-        "type": if topic_type == 0 { "song" } else { "film" },
-        "angle": angle_name.to_lowercase(),
-        "mood": mood_name,
+        "type": "topic",
+        "angle": angle_kind,
+        "mood": "natural",
         "title": title,
         "angleKind": angle_kind,
         "sourceTitle": source_title,
     });
     let fallback = |msg: String| {
-        let (h, o, d, t) = template_plan(topic, title, topic_type, angle);
+        let (h, o, d, t) = template_plan(topic, title, angle_kind);
         (h, o, d, t, Some(msg))
     };
     let resp = match ureq::post(&format!("{base}/plan"))
@@ -1444,7 +1297,10 @@ fn fetch_plan(
         Ok(v) => v,
         Err(_) => return fallback("Generator hiccup — showing offline plan".into()),
     };
-    if remote.hook.trim().is_empty() || remote.outline.len() < 3 || remote.description.trim().is_empty() {
+    if remote.hook.trim().is_empty()
+        || remote.outline.len() < 3
+        || remote.description.trim().is_empty()
+    {
         return fallback("Generator hiccup — showing offline plan".into());
     }
     (
@@ -1524,17 +1380,18 @@ fn monet_seeds(app: &slint::android::AndroidApp) -> Option<(i32, i32, i32)> {
         .ok()?;
     let context_class = env.find_class("android/content/Context").ok()?;
     let wallpaper_obj = env
-        .get_static_field(
-            &context_class,
-            "WALLPAPER_SERVICE",
-            "Ljava/lang/String;",
-        )
+        .get_static_field(&context_class, "WALLPAPER_SERVICE", "Ljava/lang/String;")
         .ok()?
         .l()
         .ok()?;
     let _ = wallpaper_obj;
     let resources = env
-        .call_method(&context, "getResources", "()Landroid/content/res/Resources;", &[])
+        .call_method(
+            &context,
+            "getResources",
+            "()Landroid/content/res/Resources;",
+            &[],
+        )
         .ok()?
         .l()
         .ok()?;
@@ -1564,7 +1421,12 @@ fn monet_seeds(app: &slint::android::AndroidApp) -> Option<(i32, i32, i32)> {
                 return None;
             }
             let v = env
-                .call_method(&resources, "getColor", "(I)I", &[jni::objects::JValue::Int(id)])
+                .call_method(
+                    &resources,
+                    "getColor",
+                    "(I)I",
+                    &[jni::objects::JValue::Int(id)],
+                )
                 .ok()?
                 .i()
                 .ok()?;
@@ -1603,7 +1465,12 @@ fn status_bar_dp(app: &slint::android::AndroidApp) -> Option<f32> {
         .l()
         .ok()?;
     let resources = env
-        .call_method(&context, "getResources", "()Landroid/content/res/Resources;", &[])
+        .call_method(
+            &context,
+            "getResources",
+            "()Landroid/content/res/Resources;",
+            &[],
+        )
         .ok()?
         .l()
         .ok()?;
@@ -1628,7 +1495,12 @@ fn status_bar_dp(app: &slint::android::AndroidApp) -> Option<f32> {
         return None;
     }
     let px = env
-        .call_method(&resources, "getDimensionPixelSize", "(I)I", &[jni::objects::JValue::Int(id)])
+        .call_method(
+            &resources,
+            "getDimensionPixelSize",
+            "(I)I",
+            &[jni::objects::JValue::Int(id)],
+        )
         .ok()?
         .i()
         .ok()?;

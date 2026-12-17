@@ -16,11 +16,6 @@ palette = "0.7"
 # App-data directory for the local projects store.
 dirs = "6"
 
-# Backend (InnerTube/YouTube) is desktop-first for now; its JS dependency
-# (rquickjs) ships no Android bindings, so exclude it from Android builds.
-[target.'cfg(not(target_os = "android"))'.dependencies]
-innertube-rs = "0.14.1"
-
 [target.'cfg(target_os = "android")'.dependencies]
 jni = "0.21"
 
