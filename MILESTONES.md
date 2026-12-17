@@ -427,3 +427,7 @@ User feedback: the app felt like too many decisions for someone who just wants Y
 ## 2026-12-18 — M5.13: Topic carousel
 
 - "Try a topic" is now a carousel: one card at a time showing the topic plus a short prompt (the saved idea title, or a starter line), with ‹ › arrows and page dots. The 5 s timer still advances it; suggestions became `SuggestionRow { topic, prompt }`.
+
+## 2026-12-18 — M5.14: MD3 icon buttons in the topic carousel
+
+- Replaced the text chevrons with MD3 icon buttons (48 dp round targets, 24 dp glyphs). Added a mirrored `forward.svg` and the matching `Icons.forward` theme entry. The carousel card itself is a contained-style MD3 item with the dots below.

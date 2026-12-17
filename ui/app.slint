@@ -85,22 +85,10 @@ component TopicCarousel inherits VerticalLayout {
     HorizontalLayout {
         spacing: 8px;
 
-        Rectangle {
-            width: 28px;
-            background: transparent;
-
-            Text {
-                text: "‹";
-                font-size: 26px;
-                color: Theme.on-surface-variant;
-                horizontal-alignment: center;
-                vertical-alignment: center;
-            }
-
-            TouchArea {
-                clicked => {
-                    root.selected(Math.mod(root.current - 1, root.count));
-                }
+        IconButton {
+            icon: Icons.back;
+            clicked => {
+                root.selected(Math.mod(root.current - 1, root.count));
             }
         }
 
@@ -138,22 +126,10 @@ component TopicCarousel inherits VerticalLayout {
             }
         }
 
-        Rectangle {
-            width: 28px;
-            background: transparent;
-
-            Text {
-                text: "›";
-                font-size: 26px;
-                color: Theme.on-surface-variant;
-                horizontal-alignment: center;
-                vertical-alignment: center;
-            }
-
-            TouchArea {
-                clicked => {
-                    root.selected(Math.mod(root.current + 1, root.count));
-                }
+        IconButton {
+            icon: Icons.forward;
+            clicked => {
+                root.selected(Math.mod(root.current + 1, root.count));
             }
         }
     }
