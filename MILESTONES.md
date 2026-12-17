@@ -439,3 +439,10 @@ User feedback: the app felt like too many decisions for someone who just wants Y
 ## 2026-12-18 — M5.16: Carousel transition, no peek
 
 - Dropped the next-item peek sliver (it read as a stray few pixels) and added a real transition: the page index eases over 260 ms so the card slides 28 px from the direction of travel while fading in. Swipe and dots still navigate.
+
+## 2026-12-18 — M6.1: Narrated explainer — scene script, voice and illustrations
+
+- Provider choice: OpenAI behind the Worker (one `OPENAI_API_KEY` secret covers both `gpt-4o-mini-tts` narration and `gpt-image-1` illustrations); Groq (already wired) writes the scene script. No keys in the app.
+- Worker: `POST /scenes` turns a plan's hook + outline (ticked beats win) into 5–8 scenes `{ narration, caption, imagePrompt }`, KV-cached 7 days, with a server-appended style suffix locking every illustration to flat-vector violet explainer art with no text in the image. `POST /tts` streams MP3 bytes and `POST /image` returns PNG bytes; both answer `503 media_not_configured` until the secret is set. Media endpoints get their own 30/min/IP bucket.
+- App: the plan screen gains a "Narrated explainer" section. "Create narrated explainer" writes the script first and shows scene cards (caption, narration, status) immediately, then downloads one MP3 and one PNG per scene into `media/<plan id>/` with live progress ("Scene 2 of 5…"), decoding PNGs (new `image` png feature) into the storyboard cards. Tapping a card copies its narration. Opening another plan clears stale scenes. Without the server media key the flow ends at "Script ready — voice & illustrations appear once the server media key is set".
+- Verified: Worker deployed (`964d8734…`); `/scenes` returns style-locked scenes live, `/tts` and `/image` return the clean 503. On device, creating narration for a saved plan showed the storyboard cards and the no-key status, and tapping a card copied its narration (Android clipboard preview). MP4 composition (slides + pan/zoom + captions) is the next phase — Workers cannot run ffmpeg.

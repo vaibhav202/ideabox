@@ -69,6 +69,16 @@ export struct SuggestionRow {
     prompt: string,
 }
 
+// One narrated-explainer scene: voice-over line, on-screen caption, and the
+// generated illustration (empty until the image for this scene arrives).
+export struct SceneRow {
+    narration: string,
+    caption: string,
+    image: image,
+    has-image: bool,
+    has-audio: bool,
+}
+
 // MD3-style contained carousel: one topic card that slides in on change,
 // swipeable, with a dot indicator.
 component TopicCarousel inherits VerticalLayout {
@@ -684,6 +694,11 @@ component PlanContent inherits VerticalLayout {
     callback copy-plan-requested();
     callback copy-part-requested(int);
     callback outline-all-requested();
+    in property <[SceneRow]> scenes;
+    in property <bool> narration-busy: false;
+    in property <string> narration-status: "";
+    callback narrate-requested();
+    callback narration-clicked(string);
 
     spacing: 12px;
 
@@ -893,6 +908,92 @@ component PlanContent inherits VerticalLayout {
             text: "Copy plan";
             clicked => {
                 root.copy-plan-requested();
+            }
+        }
+
+        VerticalLayout {
+            spacing: 8px;
+            padding-top: 6px;
+
+            Text {
+                text: "Narrated explainer";
+                font-family: "Roboto Flex Expanded";
+                font-size: 14px;
+                font-weight: 500;
+                color: Theme.on-surface;
+            }
+
+            Text {
+                text: "Turns the hook and outline into scenes with voice-over and an illustration each.";
+                font-size: 12px;
+                color: Theme.on-surface-variant;
+                wrap: word-wrap;
+            }
+
+            TonalButton {
+                text: root.narration-busy ? "Creating scenes…" : "Create narrated explainer";
+                clicked => {
+                    if (!root.narration-busy) {
+                        root.narrate-requested();
+                    }
+                }
+            }
+
+            if root.narration-status != "": Text {
+                text: root.narration-status;
+                font-size: 12px;
+                color: Theme.on-surface-variant;
+                wrap: word-wrap;
+            }
+
+            for scene[idx] in root.scenes: Rectangle {
+                border-radius: 16px;
+                background: Theme.surface-low;
+                clip: true;
+
+                VerticalLayout {
+                    padding: 12px;
+                    spacing: 8px;
+
+                    if scene.has-image: Rectangle {
+                        height: self.width * 0.6667;
+                        background: Theme.primary-container;
+
+                        Image {
+                            source: scene.image;
+                            width: 100%;
+                            height: 100%;
+                        }
+                    }
+
+                    if scene.caption != "": Text {
+                        text: scene.caption;
+                        font-family: "Roboto Flex Expanded";
+                        font-size: 14px;
+                        font-weight: 600;
+                        color: Theme.on-surface;
+                        wrap: word-wrap;
+                    }
+
+                    Text {
+                        text: scene.narration;
+                        font-size: 13px;
+                        color: Theme.on-surface-variant;
+                        wrap: word-wrap;
+                    }
+
+                    Text {
+                        text: scene.has-audio ? "Voice ready · tap to copy narration" : "Voice pending · tap to copy narration";
+                        font-size: 11px;
+                        color: Theme.outline;
+                    }
+                }
+
+                TouchArea {
+                    clicked => {
+                        root.narration-clicked(scene.narration);
+                    }
+                }
             }
         }
     }
@@ -1315,6 +1416,9 @@ export component AppWindow inherits Window {
     in-out property <string> plan-tags: "";
     in-out property <[OutlineRow]> plan-outline;
     in-out property <bool> outline-all-done: false;
+    in-out property <[SceneRow]> scenes;
+    in-out property <bool> narration-busy: false;
+    in-out property <string> narration-status: "";
     in-out property <[ProjectRow]> board;
     in-out property <bool> board-empty: true;
     in-out property <bool> library-editing: false;
@@ -1343,6 +1447,7 @@ export component AppWindow inherits Window {
     callback copy-plan();
     callback copy-part(int);
     callback outline-all();
+    callback narrate-video();
     callback library-edit-toggled();
     callback toggle-select(string);
     callback select-all();
@@ -1584,6 +1689,9 @@ export component AppWindow inherits Window {
                         plan-desc <=> root.plan-desc;
                         plan-tags <=> root.plan-tags;
                         outline: root.plan-outline;
+                        scenes: root.scenes;
+                        narration-busy: root.narration-busy;
+                        narration-status: root.narration-status;
                         all-done: root.outline-all-done;
                         title-edited(t) => {
                             root.plan-set-title(t);
@@ -1611,6 +1719,13 @@ export component AppWindow inherits Window {
                         }
                         copy-part-requested(i) => {
                             root.copy-part(i);
+                        }
+                        narration-clicked(t) => {
+                            root.copy-text(t);
+                            root.show-snackbar("Narration copied");
+                        }
+                        narrate-requested => {
+                            root.narrate-video();
                         }
                     }
                 }
@@ -1835,6 +1950,9 @@ export component AppWindow inherits Window {
                         plan-desc <=> root.plan-desc;
                         plan-tags <=> root.plan-tags;
                         outline: root.plan-outline;
+                        scenes: root.scenes;
+                        narration-busy: root.narration-busy;
+                        narration-status: root.narration-status;
                         all-done: root.outline-all-done;
                         title-edited(t) => {
                             root.plan-set-title(t);
@@ -1862,6 +1980,13 @@ export component AppWindow inherits Window {
                         }
                         copy-part-requested(i) => {
                             root.copy-part(i);
+                        }
+                        narration-clicked(t) => {
+                            root.copy-text(t);
+                            root.show-snackbar("Narration copied");
+                        }
+                        narrate-requested => {
+                            root.narrate-video();
                         }
                     }
                 }

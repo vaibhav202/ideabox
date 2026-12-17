@@ -1050,6 +1050,115 @@ fn setup_window() -> AppWindow {
         copy_to_clipboard(text.as_str());
     });
 
+    // Narrated explainer: script first (shown immediately), then one voice
+    // clip + one illustration per scene, saved under media/<plan id>/.
+    // A 503 from the media endpoints ends the loop gracefully — the script
+    // stays on screen until the server media key is set.
+    let weak_narr = ui.as_weak();
+    let projects_narr = projects_state.clone();
+    let current_narr = current_state.clone();
+    ui.on_narrate_video(move || {
+        let id = current_narr
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone();
+        let project = {
+            let guard = projects_narr.lock().unwrap_or_else(|p| p.into_inner());
+            guard.iter().find(|p| Some(&p.id) == id.as_ref()).cloned()
+        };
+        let (Some(project), Some(ui)) = (project, weak_narr.upgrade()) else {
+            return;
+        };
+        if ui.get_narration_busy() {
+            return;
+        }
+        ui.set_narration_busy(true);
+        ui.set_narration_status("Writing the scene script…".into());
+        ui.set_scenes(ModelRc::new(VecModel::from(Vec::<SceneRow>::new())));
+        let weak = weak_narr.clone();
+        std::thread::spawn(move || {
+            let report = |status: String, data: Vec<SceneData>, busy: bool| {
+                let weak = weak.clone();
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(ui) = weak.upgrade() {
+                        ui.set_scenes(ModelRc::new(VecModel::from(build_scene_rows(&data))));
+                        ui.set_narration_status(status.into());
+                        ui.set_narration_busy(busy);
+                    }
+                });
+            };
+            let scenes = match fetch_scenes(&project) {
+                Ok(scenes) => scenes,
+                Err(msg) => {
+                    report(msg, Vec::new(), false);
+                    return;
+                }
+            };
+            let total = scenes.len();
+            let mut data: Vec<SceneData> = scenes
+                .iter()
+                .map(|sc| SceneData {
+                    narration: sc.narration.clone(),
+                    caption: sc.caption.clone(),
+                    image_rgba: None,
+                    has_audio: false,
+                })
+                .collect();
+            report(
+                format!("Script ready — creating scene 1 of {total}…"),
+                data.clone(),
+                true,
+            );
+            let mut media_ready = true;
+            let mut done = 0usize;
+            for (i, sc) in scenes.iter().enumerate() {
+                let status = format!("Creating scene {} of {total}: voice + illustration…", i + 1);
+                report(status, data.clone(), true);
+                match fetch_media("/tts", serde_json::json!({ "text": sc.narration }), 60) {
+                    Ok(bytes) => {
+                        save_media(&project.id, &format!("scene-{i}.mp3"), &bytes);
+                        data[i].has_audio = true;
+                    }
+                    Err(503) => {
+                        media_ready = false;
+                        break;
+                    }
+                    Err(_) => {}
+                }
+                match fetch_media(
+                    "/image",
+                    serde_json::json!({ "prompt": sc.image_prompt }),
+                    120,
+                ) {
+                    Ok(bytes) => {
+                        data[i].image_rgba = decode_rgba(&bytes);
+                        save_media(&project.id, &format!("scene-{i}.png"), &bytes);
+                    }
+                    Err(503) => {
+                        media_ready = false;
+                        break;
+                    }
+                    Err(_) => {}
+                }
+                done += 1;
+                report(
+                    format!("Scene {} of {total} ready…", i + 1),
+                    data.clone(),
+                    true,
+                );
+            }
+            let final_status = if media_ready {
+                format!(
+                    "{done} of {total} scenes ready — voice and illustrations saved on this device"
+                )
+            } else {
+                "Script ready — voice & illustrations appear once the server media key is set"
+                    .to_string()
+            };
+            report(final_status, data, false);
+        });
+    });
+
     ui
 }
 
@@ -1424,6 +1533,9 @@ fn apply_outline(ui: &AppWindow, project: &Project) {
 }
 
 fn apply_plan(ui: &AppWindow, project: &Project) {
+    ui.set_scenes(ModelRc::new(VecModel::from(Vec::<SceneRow>::new())));
+    ui.set_narration_busy(false);
+    ui.set_narration_status("".into());
     ui.set_plan_id(project.id.clone().into());
     ui.set_plan_topic(project.topic.clone().into());
     ui.set_plan_kind(kind_label(&project.angle_kind).into());
@@ -1545,6 +1657,146 @@ fn fetch_plan(
         remote.hashtags,
         None,
     )
+}
+
+// --- Narrated explainer: scene script (/scenes) + media (/tts, /image) ----
+
+#[derive(Clone, Default, serde::Deserialize)]
+struct RemoteScene {
+    #[serde(default)]
+    narration: String,
+    #[serde(default)]
+    caption: String,
+    #[serde(default, rename = "imagePrompt")]
+    image_prompt: String,
+}
+
+#[derive(Default, serde::Deserialize)]
+struct RemoteScenes {
+    #[serde(default)]
+    scenes: Vec<RemoteScene>,
+}
+
+/// Worker-thread scene payload. `slint::Image` is not Send, so decoded RGBA
+/// pixels cross threads and the rows are built on the event-loop thread.
+#[derive(Clone)]
+struct SceneData {
+    narration: String,
+    caption: String,
+    image_rgba: Option<(u32, u32, Vec<u8>)>,
+    has_audio: bool,
+}
+
+fn build_scene_rows(scenes: &[SceneData]) -> Vec<SceneRow> {
+    scenes
+        .iter()
+        .map(|sc| {
+            let image = match &sc.image_rgba {
+                Some((w, h, raw)) => {
+                    let mut buf = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::new(*w, *h);
+                    buf.make_mut_bytes().copy_from_slice(raw);
+                    slint::Image::from_rgba8(buf)
+                }
+                None => slint::Image::default(),
+            };
+            SceneRow {
+                narration: sc.narration.clone().into(),
+                caption: sc.caption.clone().into(),
+                has_image: sc.image_rgba.is_some(),
+                image,
+                has_audio: sc.has_audio,
+            }
+        })
+        .collect()
+}
+
+/// Asks the Worker for a scene-by-scene script from the current plan.
+/// Ticked outline beats win; with none ticked, all beats are used.
+fn fetch_scenes(project: &Project) -> Result<Vec<RemoteScene>, String> {
+    let Some(base) = option_env!("IDEABOX_BACKEND_URL") else {
+        return Err("No connection — showing offline plan".into());
+    };
+    let ticked: Vec<String> = project
+        .outline
+        .iter()
+        .filter(|(_, done)| *done)
+        .map(|(t, _)| t.clone())
+        .collect();
+    let outline: Vec<String> = if ticked.is_empty() {
+        project.outline.iter().map(|(t, _)| t.clone()).collect()
+    } else {
+        ticked
+    };
+    let body = serde_json::json!({
+        "topic": project.topic,
+        "title": project.title,
+        "hook": project.hook,
+        "outline": outline,
+    });
+    let resp = ureq::post(&format!("{base}/scenes"))
+        .timeout(std::time::Duration::from_secs(30))
+        .send_json(body)
+        .map_err(|e| match &e {
+            ureq::Error::Status(..) => "Generator hiccup — could not write scenes".to_string(),
+            _ => "No connection — could not write scenes".to_string(),
+        })?;
+    let remote: RemoteScenes = resp
+        .into_json()
+        .map_err(|_| "Generator hiccup — could not write scenes".to_string())?;
+    if remote
+        .scenes
+        .iter()
+        .all(|sc| sc.narration.trim().is_empty())
+    {
+        return Err("Generator hiccup — could not write scenes".into());
+    }
+    Ok(remote
+        .scenes
+        .into_iter()
+        .filter(|sc| !sc.narration.trim().is_empty())
+        .collect())
+}
+
+/// One media call (/tts or /image). Ok(bytes) on success; Err carries the
+/// HTTP status (503 = server media key not set yet), 0 for network errors.
+fn fetch_media(path: &str, body: serde_json::Value, timeout_secs: u64) -> Result<Vec<u8>, u16> {
+    use std::io::Read as _;
+    let Some(base) = option_env!("IDEABOX_BACKEND_URL") else {
+        return Err(0);
+    };
+    let resp = match ureq::post(&format!("{base}{path}"))
+        .timeout(std::time::Duration::from_secs(timeout_secs))
+        .send_json(body)
+    {
+        Ok(r) => r,
+        Err(ureq::Error::Status(code, _)) => return Err(code),
+        Err(_) => return Err(0),
+    };
+    let mut bytes = Vec::new();
+    resp.into_reader()
+        .read_to_end(&mut bytes)
+        .map_err(|_| 0u16)?;
+    Ok(bytes)
+}
+
+fn media_dir(plan_id: &str) -> std::path::PathBuf {
+    let base = store_path();
+    let parent = base
+        .parent()
+        .map(|p| p.to_path_buf())
+        .unwrap_or_else(|| std::path::PathBuf::from("."));
+    parent.join("media").join(plan_id)
+}
+
+fn save_media(plan_id: &str, name: &str, bytes: &[u8]) {
+    let dir = media_dir(plan_id);
+    let _ = std::fs::create_dir_all(&dir);
+    let _ = std::fs::write(dir.join(name), bytes);
+}
+
+fn decode_rgba(bytes: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
+    let img = image::load_from_memory(bytes).ok()?.to_rgba8();
+    Some((img.width(), img.height(), img.into_raw()))
 }
 
 /// Fetches the wallpaper's Monet seed colors (primary, secondary, tertiary)

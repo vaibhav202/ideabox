@@ -10,12 +10,21 @@
 //   -> { title, source, model }   (rewrites one title per instruction)
 // POST /plan    { topic, type, angle, mood, title, angleKind?, sourceTitle? }
 //   -> { hook, outline: string[], description, hashtags, source, model }
+// POST /scenes  { topic, title, hook, outline: string[] }
+//   -> { scenes: [{ narration, caption, imagePrompt }], source, model }
+//        Scene-by-scene script for a narrated explainer. imagePrompt is
+//        already style-locked server-side (flat vector, no text in image).
+// POST /tts     { text, voice? } -> audio/mpeg bytes (OpenAI speech)
+// POST /image   { prompt, size? } -> image/png bytes (OpenAI images)
+//        Both return 503 { error: "media_not_configured" } until the
+//        OPENAI_API_KEY worker secret is set.
 // GET / -> health check
 //
-// Keys live only in worker secrets (GROQ_API_KEY, YOUTUBE_API_KEY); clients
-// never see them. Responses are cached in KV (when bound). A loose per-IP
-// rate limit guards abuse. YouTube search costs 100 quota units/call, so
-// /search results are cached for 24h per (type, topic).
+// Keys live only in worker secrets (GROQ_API_KEY, YOUTUBE_API_KEY,
+// OPENAI_API_KEY); clients never see them. Responses are cached in KV
+// (when bound). A loose per-IP rate limit guards abuse. YouTube search
+// costs 100 quota units/call, so /search results are cached for 24h per
+// (type, topic).
 
 const SYSTEM_PROMPT = `You write YouTube video packages. Given a topic (a song or a film), its kind, a video angle, and a mood, respond with ONLY a JSON object (no markdown fences, no commentary) with exactly one key:
 - "sets": array of exactly 5 packages, one for each tone in this order: Creative, Formal, Expressive, Curious, Analytical. Each package is an object with:
@@ -40,18 +49,21 @@ function json(body, status = 200) {
   });
 }
 
-// Best-effort per-isolate rate limiter: 10 generations/minute/IP.
+// Best-effort per-isolate rate limiter: 10 generations/minute/IP for text
+// endpoints, 30/minute/IP for media (a narrated video is one TTS + one
+// image call per scene).
 const buckets = new Map();
-function rateLimited(ip) {
+function rateLimited(ip, limit = 10, scope = "") {
   const now = Date.now();
   const windowMs = 60_000;
-  let b = buckets.get(ip);
+  const key = `${scope}:${ip}`;
+  let b = buckets.get(key);
   if (!b || now - b.start > windowMs) {
     b = { start: now, count: 0 };
-    buckets.set(ip, b);
+    buckets.set(key, b);
   }
   b.count += 1;
-  return b.count > 10;
+  return b.count > limit;
 }
 
 const TONES = ["Creative", "Formal", "Expressive", "Curious", "Analytical"];
@@ -443,6 +455,172 @@ async function handlePlan(env, body) {
   return json({ hook, outline, description, hashtags, source: "ai", model });
 }
 
+// --- Narrated explainer: scene script (/scenes) + media (/tts, /image) ----
+
+// Every illustration prompt gets this suffix server-side so frames share one
+// look regardless of what the script model writes: flat vector explainer
+// art in the app's violet family, wide 16:9 composition, and crucially no
+// text baked into the image (captions are composited later).
+const IMAGE_STYLE_SUFFIX =
+  " Flat vector explainer illustration, clean rounded shapes, deep violet and lavender palette with warm amber accents, soft shadows, wide 16:9 composition, no text, no letters, no words, no watermark, no people close-ups.";
+
+const SCENES_PROMPT = `You write the scene-by-scene script for a short narrated explainer video (NotebookLM-style: illustrations + voice-over, one illustration per scene). Given the topic, chosen title, opening hook, and outline beats, respond with ONLY a JSON object (no markdown fences, no commentary) with exactly one key:
+- "scenes": 5 to 8 scenes in publish order. Each scene is an object with:
+  - "narration": the spoken voice-over for this scene, 18-32 words, written to be read aloud. The first scene must speak the hook (adapted, not copied word-for-word if clumsy aloud). Later scenes follow the outline beats in order; the last scene lands the payoff and a gentle call to action. Plain sentences, no markdown, no stage directions like "[music]".
+  - "caption": short on-screen text for this scene, at most 8 words.
+  - "imagePrompt": one vivid prompt describing the single illustration for this scene (subject, setting, mood). Describe the picture only — the visual style is appended separately, so do not repeat style words.`;
+
+const SCENES_SCHEMA = {
+  type: "object",
+  properties: {
+    scenes: {
+      type: "array",
+      minItems: 5,
+      maxItems: 8,
+      items: {
+        type: "object",
+        properties: {
+          narration: { type: "string" },
+          caption: { type: "string" },
+          imagePrompt: { type: "string" },
+        },
+        required: ["narration", "caption", "imagePrompt"],
+        additionalProperties: false,
+      },
+    },
+  },
+  required: ["scenes"],
+  additionalProperties: false,
+};
+
+async function handleScenes(env, body) {
+  const topic = String(body.topic || "").trim().slice(0, 600);
+  const title = String(body.title || "").trim().slice(0, 100);
+  const hook = String(body.hook || "").trim().slice(0, 600);
+  const outline = (Array.isArray(body.outline) ? body.outline : [])
+    .map((s) => String(s || "").trim().slice(0, 160))
+    .filter(Boolean)
+    .slice(0, 8);
+  if (!topic || !title) return json({ error: "topic_and_title_required" }, 400);
+  if (!env.GROQ_API_KEY) return json({ error: "server_misconfigured" }, 503);
+
+  const cacheKey =
+    `scenes:v1:${title.toLowerCase()}:${outline.join("|").toLowerCase().slice(0, 200)}`;
+  if (env.CACHE) {
+    const hit = await env.CACHE.get(cacheKey, { type: "json" });
+    if (hit) return json({ ...hit, source: "cache" });
+  }
+
+  const { parsed, model, errorResponse } = await groqChat(env, {
+    system: SCENES_PROMPT,
+    user: `Topic: ${topic}\nChosen title: ${title}\nOpening hook: ${hook}\nOutline beats:\n${outline.map((s, i) => `${i + 1}. ${s}`).join("\n")}\nWrite the scene script now.`,
+    schemaName: "scene_script",
+    schema: SCENES_SCHEMA,
+    maxTokens: 2000,
+  });
+  if (errorResponse) return errorResponse;
+
+  const clean = (v, max) => String(v || "").trim().slice(0, max);
+  const scenes = (Array.isArray(parsed.scenes) ? parsed.scenes : [])
+    .map((s) => {
+      const narration = clean(s.narration, 800);
+      const caption = clean(s.caption, 80);
+      let imagePrompt = clean(s.imagePrompt, 500);
+      if (!narration || !imagePrompt) return null;
+      if (!imagePrompt.includes(IMAGE_STYLE_SUFFIX)) imagePrompt += IMAGE_STYLE_SUFFIX;
+      return { narration, caption, imagePrompt };
+    })
+    .filter(Boolean)
+    .slice(0, 8);
+  if (scenes.length < 3) return json({ error: "invalid_scenes" }, 502);
+
+  const payload = { scenes, model };
+  if (env.CACHE) {
+    await env.CACHE.put(cacheKey, JSON.stringify(payload), {
+      expirationTtl: 60 * 60 * 24 * 7,
+    });
+  }
+  return json({ ...payload, source: "ai" });
+}
+
+function binaryResponse(bytes, contentType) {
+  return new Response(bytes, {
+    status: 200,
+    headers: {
+      "Content-Type": contentType,
+      "Access-Control-Allow-Origin": "*",
+      "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+      "Access-Control-Allow-Headers": "Content-Type",
+    },
+  });
+}
+
+function mediaNotConfigured() {
+  return json({ error: "media_not_configured" }, 503);
+}
+
+const TTS_VOICES = ["alloy", "ash", "ballad", "coral", "echo", "fable", "onyx", "nova", "sage", "shimmer"];
+
+async function handleTts(env, body) {
+  if (!env.OPENAI_API_KEY) return mediaNotConfigured();
+  const text = String(body.text || "").trim().slice(0, 1500);
+  if (!text) return json({ error: "text_required" }, 400);
+  const voice = TTS_VOICES.includes(body.voice) ? body.voice : "alloy";
+  const model = env.OPENAI_TTS_MODEL || "gpt-4o-mini-tts";
+  const upstream = await fetch("https://api.openai.com/v1/audio/speech", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${env.OPENAI_API_KEY}`,
+    },
+    body: JSON.stringify({ model, voice, input: text, response_format: "mp3" }),
+  });
+  if (!upstream.ok) {
+    const detail = (await upstream.text()).slice(0, 300);
+    return json({ error: "tts_upstream", status: upstream.status, detail }, 502);
+  }
+  return binaryResponse(await upstream.arrayBuffer(), "audio/mpeg");
+}
+
+const IMAGE_SIZES = ["1536x1024", "1024x1024", "1024x1536"];
+
+function base64ToBytes(b64) {
+  const binary = atob(b64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  return bytes;
+}
+
+async function handleImage(env, body) {
+  if (!env.OPENAI_API_KEY) return mediaNotConfigured();
+  let prompt = String(body.prompt || "").trim().slice(0, 1000);
+  if (!prompt) return json({ error: "prompt_required" }, 400);
+  if (!prompt.includes(IMAGE_STYLE_SUFFIX)) prompt += IMAGE_STYLE_SUFFIX;
+  const size = IMAGE_SIZES.includes(body.size) ? body.size : "1536x1024";
+  const model = env.OPENAI_IMAGE_MODEL || "gpt-image-1";
+  const upstream = await fetch("https://api.openai.com/v1/images/generations", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${env.OPENAI_API_KEY}`,
+    },
+    body: JSON.stringify({ model, prompt, size, n: 1 }),
+  });
+  if (!upstream.ok) {
+    const detail = (await upstream.text()).slice(0, 300);
+    return json({ error: "image_upstream", status: upstream.status, detail }, 502);
+  }
+  const data = await upstream.json();
+  const first = data.data?.[0] || {};
+  if (first.b64_json) return binaryResponse(base64ToBytes(first.b64_json), "image/png");
+  if (first.url) {
+    const img = await fetch(first.url);
+    if (!img.ok) return json({ error: "image_upstream", status: img.status }, 502);
+    return binaryResponse(await img.arrayBuffer(), "image/png");
+  }
+  return json({ error: "image_upstream", status: 502, detail: "no image in response" }, 502);
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
@@ -452,13 +630,18 @@ export default {
     }
     if (
       request.method !== "POST" ||
-      !["/generate", "/search", "/nudge", "/plan"].includes(url.pathname)
+      !["/generate", "/search", "/nudge", "/plan", "/scenes", "/tts", "/image"].includes(
+        url.pathname
+      )
     ) {
       return json({ error: "not_found" }, 404);
     }
 
     const ip = request.headers.get("CF-Connecting-IP") || "unknown";
-    if (rateLimited(ip)) return json({ error: "rate_limited" }, 429);
+    const isMedia = url.pathname === "/tts" || url.pathname === "/image";
+    if (rateLimited(ip, isMedia ? 30 : 10, isMedia ? "media" : "text")) {
+      return json({ error: "rate_limited" }, 429);
+    }
 
     let body;
     try {
@@ -470,6 +653,9 @@ export default {
     if (url.pathname === "/search") return handleSearch(env, body);
     if (url.pathname === "/nudge") return handleNudge(env, body);
     if (url.pathname === "/plan") return handlePlan(env, body);
+    if (url.pathname === "/scenes") return handleScenes(env, body);
+    if (url.pathname === "/tts") return handleTts(env, body);
+    if (url.pathname === "/image") return handleImage(env, body);
     return handleGenerate(env, body);
   },
 };

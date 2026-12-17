@@ -60,6 +60,27 @@ Response:
 }
 ```
 
+`POST /scenes` (narrated explainer script)
+
+```json
+{ "topic": "…", "title": "…chosen idea…",
+  "hook": "…opening hook…", "outline": ["…beat 1…", "…beat 2…"] }
+```
+
+Response: `{ "scenes": [{ "narration": "…spoken line…", "caption": "…on-screen text…", "imagePrompt": "…" }], "source": "ai", "model": "…" }`.
+The Worker appends a fixed style suffix to every `imagePrompt` (flat vector
+explainer art, violet palette, no text in image) so frames share one look.
+
+`POST /tts` — `{ "text": "…", "voice": "alloy" }` → `audio/mpeg` bytes
+(OpenAI `gpt-4o-mini-tts` by default; override with `OPENAI_TTS_MODEL`).
+
+`POST /image` — `{ "prompt": "…" }` → `image/png` bytes
+(OpenAI `gpt-image-1` by default; override with `OPENAI_IMAGE_MODEL`).
+
+Both media endpoints return `503 { "error": "media_not_configured" }` until
+the `OPENAI_API_KEY` secret is set (`npx wrangler secret put OPENAI_API_KEY`).
+The app still shows the full scene script in that state.
+
 `GET /` returns a health check.
 
 ## Deploy (one time)
