@@ -1,12 +1,15 @@
 # IdeaBox
 
-Generate scroll-stopping YouTube packages from a single topic — a song or a film. Enter a title, pick a video angle, and IdeaBox returns five complete packages, one per tone (**Creative, Formal, Expressive, Curious, Analytical**), each with a title, a full description, and hashtags. Copy any package with one tap.
+IdeaBox turns a song or film title into a publishable YouTube video plan. Type a topic and it immediately shows three angles drawn from real YouTube results — **Proven**, **Rising**, **Untried** — as feed-style cards with thumbnails. Pick one, nudge its title, and IdeaBox drafts the working plan: a 15-second opening hook, a tick-off outline, a description, and hashtags. Plans live on a board — Idea → Scripting → Ready → Posted — so there's always a reason to come back.
 
-![Tone packages on Android](screenshots/android-tones-verify1.png)
+![Angle cards on Android](screenshots/android-phase2-2.png)
 
 ## Features
 
-- **Five tones, one list** — every generation is a vertical list of self-contained packages. Tap a card to select it; copy a single title or the whole package, per card or all at once.
+- **Start from real videos** — searching a topic returns three angle cards derived from actual YouTube results (most-viewed = Proven, fastest-growing = Rising, newest different voice = Untried), each with its real thumbnail, title, channel, and view stats.
+- **Pick and nudge** — tap a card to make it yours, then rewrite its title with one tap ("Shorter", "More mysterious"…) or free text.
+- **Make the plan** — the pick becomes a working plan: opening hook for the first 15 seconds, a short outline you tick off as you shoot, description, and hashtags. Everything is editable in place and saved automatically.
+- **A board that brings you back** — plans persist on-device and live on the Library board across Idea / Scripting / Ready / Posted columns; tap any card to reopen its plan.
 - **AI with offline fallback** — generation runs on a hosted open-weight model behind a Cloudflare Worker proxy. Offline or provider busy? The app retries, then falls back to built-in templates and says so in plain language. Results are labelled `• AI` / `• Templates`.
 - **Mood is the creative direction** — the artwork on the Create screen is a control, not decoration: tap it to cycle *Space mystery / Golden hour / Neon city*. The mood is sent to the model and visibly shapes the copy.
 - **Material 3, adaptive** — one Rust/Slint codebase for desktop and Android. Compact screens get bottom navigation; expanded screens get a navigation rail and a live YouTube preview pane. Follows the system light/dark setting, uses Android Monet dynamic color when available, and typesets in Roboto Flex.

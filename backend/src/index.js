@@ -9,6 +9,8 @@
 //        "untried" (newest from a different channel).
 // POST /nudge   { title, nudge, topic? }
 //   -> { title, source, model }   (rewrites one title per instruction)
+// POST /plan    { topic, type, angle, mood, title, angleKind?, sourceTitle? }
+//   -> { hook, outline: string[], description, hashtags, source, model }
 // GET / -> health check
 //
 // Keys live only in worker secrets (GROQ_API_KEY, YOUTUBE_API_KEY); clients
@@ -147,6 +149,25 @@ const SETS_SCHEMA = {
   additionalProperties: false,
 };
 
+const PLAN_PROMPT = `You write the working plan for a YouTube video. Given a topic (song or film), a chosen title, the video angle, and the mood, respond with ONLY a JSON object (no markdown fences, no commentary) with exactly these keys:
+- "hook": the opening spoken hook for the first 15 seconds — 2-3 sentences, written to be read aloud, that creates an open loop the video will pay off. No "hey guys" intros.
+- "outline": exactly 5 short beats, one string each (under 12 words), in publish order, from hook payoff to call-to-action.
+- "description": 3-5 sentences of plain text (no markdown, no links, no timestamps), a spoiler-aware teaser that delivers on the title's promise.
+- "hashtags": 4-6 strings, each starting with # followed by CamelCase words (letters/digits/underscore only, no spaces).
+Keep every field consistent with the chosen title's promise, the angle, and the mood.`;
+
+const PLAN_SCHEMA = {
+  type: "object",
+  properties: {
+    hook: { type: "string" },
+    outline: { type: "array", items: { type: "string" }, minItems: 5, maxItems: 6 },
+    description: { type: "string" },
+    hashtags: { type: "array", items: { type: "string" } },
+  },
+  required: ["hook", "outline", "description", "hashtags"],
+  additionalProperties: false,
+};
+
 const TITLE_SCHEMA = {
   type: "object",
   properties: { title: { type: "string" } },
@@ -221,8 +242,10 @@ async function handleSearch(env, body) {
 
   // search.list costs 100 quota units; videos.list (statistics) costs 1.
   const q = encodeURIComponent(topic + (type === "song" ? " song" : " film"));
+  // Default relevance order: ranking by views happens below over the
+  // statistics, so "proven" means most-viewed among on-topic results.
   const sResp = await fetch(
-    `https://www.googleapis.com/youtube/v3/search?part=snippet&type=video&maxResults=20&order=viewCount&q=${q}&key=${env.YOUTUBE_API_KEY}`
+    `https://www.googleapis.com/youtube/v3/search?part=snippet&type=video&maxResults=20&q=${q}&key=${env.YOUTUBE_API_KEY}`
   );
   if (!sResp.ok) return youtubeError(sResp);
   const sData = await sResp.json();
@@ -305,6 +328,46 @@ async function handleNudge(env, body) {
   return json({ title: rewritten, source: "ai", model });
 }
 
+async function handlePlan(env, body) {
+  const topic = String(body.topic || "").trim().slice(0, 80);
+  const title = String(body.title || "").trim().slice(0, 100);
+  const type = body.type === "song" ? "song" : "film";
+  const angle = ["explainer", "review", "theory"].includes(body.angle)
+    ? body.angle
+    : "explainer";
+  const mood = ["space mystery", "golden hour", "neon city"].includes(body.mood)
+    ? body.mood
+    : "space mystery";
+  const sourceTitle = String(body.sourceTitle || "").trim().slice(0, 120);
+  if (!topic || !title) return json({ error: "topic_and_title_required" }, 400);
+  if (!env.GROQ_API_KEY) return json({ error: "server_misconfigured" }, 503);
+
+  const { parsed, model, errorResponse } = await groqChat(env, {
+    system: PLAN_PROMPT,
+    user: `Topic: ${topic}\nKind: ${type}\nVideo angle: ${angle}\nMood: ${mood}\nChosen title: ${title}${sourceTitle ? `\nInspired by the video: ${sourceTitle}` : ""}\nWrite the plan now.`,
+    schemaName: "video_plan",
+    schema: PLAN_SCHEMA,
+    maxTokens: 2000,
+  });
+  if (errorResponse) return errorResponse;
+
+  const clean = (v, max) => String(v || "").trim().slice(0, max);
+  const hook = clean(parsed.hook, 600);
+  const outline = (Array.isArray(parsed.outline) ? parsed.outline : [])
+    .map((s) => clean(s, 120))
+    .filter(Boolean)
+    .slice(0, 6);
+  const description = clean(parsed.description, 2000);
+  const hashtags = (Array.isArray(parsed.hashtags) ? parsed.hashtags : [])
+    .map((s) => String(s).trim())
+    .filter((t) => /^#[A-Za-z0-9_]+$/.test(t))
+    .slice(0, 8);
+  if (!hook || outline.length < 3 || !description) {
+    return json({ error: "invalid_package" }, 502);
+  }
+  return json({ hook, outline, description, hashtags, source: "ai", model });
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
@@ -314,7 +377,7 @@ export default {
     }
     if (
       request.method !== "POST" ||
-      !["/generate", "/search", "/nudge"].includes(url.pathname)
+      !["/generate", "/search", "/nudge", "/plan"].includes(url.pathname)
     ) {
       return json({ error: "not_found" }, 404);
     }
@@ -331,6 +394,7 @@ export default {
 
     if (url.pathname === "/search") return handleSearch(env, body);
     if (url.pathname === "/nudge") return handleNudge(env, body);
+    if (url.pathname === "/plan") return handlePlan(env, body);
     return handleGenerate(env, body);
   },
 };

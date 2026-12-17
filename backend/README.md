@@ -61,6 +61,26 @@ newest remaining video from a different channel. Errors:
 
 Response: `{ "title": "…rewritten…", "source": "ai", "model": "…" }`.
 
+`POST /plan`
+
+```json
+{ "topic": "Yellow", "type": "song", "angle": "explainer",
+  "mood": "space mystery", "title": "…chosen title…",
+  "angleKind": "proven", "sourceTitle": "…the video it came from…" }
+```
+
+Response:
+
+```json
+{
+  "hook": "…spoken opening, first 15 seconds…",
+  "outline": ["…beat 1…", "…beat 2…"],
+  "description": "…",
+  "hashtags": ["#…"],
+  "source": "ai", "model": "…"
+}
+```
+
 `GET /` returns a health check.
 
 ## Deploy (one time)

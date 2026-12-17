@@ -777,6 +777,240 @@ fn setup_window() -> AppWindow {
         });
     });
 
+    // Projects store (Library board + Make plan).
+    let projects_state: Arc<std::sync::Mutex<Vec<Project>>> =
+        Arc::new(std::sync::Mutex::new(load_projects()));
+    let current_state: Arc<std::sync::Mutex<Option<String>>> =
+        Arc::new(std::sync::Mutex::new(None));
+    {
+        let guard = projects_state.lock().unwrap_or_else(|p| p.into_inner());
+        push_board(&ui, &guard);
+    }
+
+    let weak_plan = ui.as_weak();
+    let projects_plan = projects_state.clone();
+    let current_plan = current_state.clone();
+    let angles_plan = angles_state.clone();
+    ui.on_make_plan(move || {
+        let Some(ui) = weak_plan.upgrade() else {
+            return;
+        };
+        let sel = ui.get_angle_sel().clamp(0, 2) as usize;
+        let angle = {
+            let guard = angles_plan.lock().unwrap_or_else(|p| p.into_inner());
+            guard.get(sel).cloned()
+        };
+        let Some(angle) = angle else {
+            let w = weak_plan.clone();
+            let _ = slint::invoke_from_event_loop(move || {
+                if let Some(ui) = w.upgrade() {
+                    ui.set_plan_loading(false);
+                }
+            });
+            return;
+        };
+        let topic = ui.get_topic_text().to_string();
+        let topic_type = ui.get_topic_type();
+        let video_angle = ui.get_video_angle();
+        let mood = ui.get_mood();
+        let weak = weak_plan.clone();
+        let projects = projects_plan.clone();
+        let current = current_plan.clone();
+        std::thread::spawn(move || {
+            let (hook, outline, description, hashtags, notice) = fetch_plan(
+                &topic,
+                &angle.title,
+                topic_type,
+                video_angle,
+                mood,
+                &angle.kind,
+                &angle.title,
+            );
+            let project = Project {
+                id: now_millis().to_string(),
+                topic: topic.clone(),
+                topic_type,
+                video_angle,
+                mood,
+                angle_kind: angle.kind.clone(),
+                source_title: angle.title.clone(),
+                title: angle.title.clone(),
+                hook,
+                outline: outline.into_iter().map(|s| (s, false)).collect(),
+                description,
+                hashtags,
+                status: 0,
+                updated_at: now_millis(),
+            };
+            {
+                let mut guard = projects.lock().unwrap_or_else(|p| p.into_inner());
+                guard.push(project.clone());
+                save_projects(&guard);
+            }
+            *current.lock().unwrap_or_else(|p| p.into_inner()) = Some(project.id.clone());
+            let _ = slint::invoke_from_event_loop(move || {
+                let Some(ui) = weak.upgrade() else {
+                    return;
+                };
+                apply_plan(&ui, &project);
+                {
+                    let guard = projects.lock().unwrap_or_else(|p| p.into_inner());
+                    push_board(&ui, &guard);
+                }
+                if let Some(msg) = notice {
+                    ui.set_snackbar_text(msg.into());
+                    ui.set_snackbar_visible(true);
+                }
+            });
+        });
+    });
+
+    let weak_open = ui.as_weak();
+    let projects_open = projects_state.clone();
+    let current_open = current_state.clone();
+    ui.on_open_project(move |id| {
+        let id = id.to_string();
+        *current_open.lock().unwrap_or_else(|p| p.into_inner()) = Some(id.clone());
+        let project = {
+            let guard = projects_open.lock().unwrap_or_else(|p| p.into_inner());
+            guard.iter().find(|p| p.id == id).cloned()
+        };
+        if let (Some(project), Some(ui)) = (project, weak_open.upgrade()) {
+            apply_plan(&ui, &project);
+        }
+    });
+
+    let projects_title = projects_state.clone();
+    let current_title = current_state.clone();
+    ui.on_plan_set_title(move |v| {
+        let v = v.to_string();
+        mutate_current(&projects_title, &current_title, move |p| p.title = v);
+    });
+    let projects_hook = projects_state.clone();
+    let current_hook = current_state.clone();
+    ui.on_plan_set_hook(move |v| {
+        let v = v.to_string();
+        mutate_current(&projects_hook, &current_hook, move |p| p.hook = v);
+    });
+    let projects_desc = projects_state.clone();
+    let current_desc = current_state.clone();
+    ui.on_plan_set_desc(move |v| {
+        let v = v.to_string();
+        mutate_current(&projects_desc, &current_desc, move |p| p.description = v);
+    });
+    let projects_tags = projects_state.clone();
+    let current_tags = current_state.clone();
+    ui.on_plan_set_tags(move |v| {
+        let v = v.to_string();
+        mutate_current(&projects_tags, &current_tags, move |p| {
+            p.hashtags = v
+                .split(|c: char| c.is_whitespace() || c == ',')
+                .filter(|t| t.starts_with('#') && t.len() > 1)
+                .map(|t| t.to_string())
+                .collect();
+        });
+    });
+    let projects_oe = projects_state.clone();
+    let current_oe = current_state.clone();
+    ui.on_outline_edited(move |idx, text| {
+        let text = text.to_string();
+        let i = idx.max(0) as usize;
+        mutate_current(&projects_oe, &current_oe, move |p| {
+            if let Some(row) = p.outline.get_mut(i) {
+                row.0 = text;
+            }
+        });
+    });
+    let weak_ot = ui.as_weak();
+    let projects_ot = projects_state.clone();
+    let current_ot = current_state.clone();
+    ui.on_outline_toggled(move |idx| {
+        let i = idx.max(0) as usize;
+        mutate_current(&projects_ot, &current_ot, move |p| {
+            if let Some(row) = p.outline.get_mut(i) {
+                row.1 = !row.1;
+            }
+        });
+        if let Some(ui) = weak_ot.upgrade() {
+            let id = current_ot
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .clone();
+            let guard = projects_ot.lock().unwrap_or_else(|p| p.into_inner());
+            if let Some(p) = guard
+                .iter()
+                .find(|p| Some(&p.id) == id.as_ref())
+            {
+                apply_outline(&ui, p);
+            }
+            push_board(&ui, &guard);
+        }
+    });
+    let weak_ps = ui.as_weak();
+    let projects_ps = projects_state.clone();
+    let current_ps = current_state.clone();
+    ui.on_plan_set_status(move |status| {
+        let status = status.clamp(0, 3);
+        mutate_current(&projects_ps, &current_ps, move |p| p.status = status);
+        if let Some(ui) = weak_ps.upgrade() {
+            ui.set_plan_status(status);
+            let guard = projects_ps.lock().unwrap_or_else(|p| p.into_inner());
+            push_board(&ui, &guard);
+        }
+    });
+    let weak_bm = ui.as_weak();
+    let projects_bm = projects_state.clone();
+    ui.on_board_move(move |id, delta| {
+        let id = id.to_string();
+        let mut guard = projects_bm.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(p) = guard.iter_mut().find(|p| p.id == id) {
+            p.status = (p.status + delta).clamp(0, 3);
+            p.updated_at = now_millis();
+            save_projects(&guard);
+        }
+        if let Some(ui) = weak_bm.upgrade() {
+            push_board(&ui, &guard);
+        }
+    });
+    let weak_cp = ui.as_weak();
+    let projects_cp = projects_state.clone();
+    let current_cp = current_state.clone();
+    ui.on_copy_plan(move || {
+        let id = current_cp
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone();
+        let text = {
+            let guard = projects_cp.lock().unwrap_or_else(|p| p.into_inner());
+            guard
+                .iter()
+                .find(|p| Some(&p.id) == id.as_ref())
+                .map(|p| {
+                    let steps: Vec<String> = p
+                        .outline
+                        .iter()
+                        .enumerate()
+                        .map(|(i, (t, done))| {
+                            format!("{} {}. {}{}", i + 1, t, if *done { " [done]" } else { "" }, "")
+                        })
+                        .collect();
+                    format!(
+                        "{}\n\nHook: {}\n\nOutline:\n{}\n\n{}\n\n{}",
+                        p.title,
+                        p.hook,
+                        steps.join("\n"),
+                        p.description,
+                        p.hashtags.join(" ")
+                    )
+                })
+        };
+        if let (Some(text), Some(ui)) = (text, weak_cp.upgrade()) {
+            ui.invoke_copy_text(text.into());
+            ui.set_snackbar_text("Plan copied".into());
+            ui.set_snackbar_visible(true);
+        }
+    });
+
     // Clipboard integration is a later milestone; the UI already confirms
     // copies with a snackbar, matching the mock behaviour.
     ui.on_copy_text(|_text| {});
@@ -934,9 +1168,340 @@ fn apply_palettes(theme: &Theme, primary: (u8, u8, u8), secondary: (u8, u8, u8))
     theme.set_inverse_on_surface_dark(c(dark[15]));
 }
 
+// --- Projects store (Library board + Make plan) --------------------------
+
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+struct Project {
+    id: String,
+    topic: String,
+    topic_type: i32,
+    video_angle: i32,
+    mood: i32,
+    angle_kind: String,
+    source_title: String,
+    title: String,
+    hook: String,
+    outline: Vec<(String, bool)>,
+    description: String,
+    hashtags: Vec<String>,
+    /// 0 = Idea, 1 = Scripting, 2 = Ready, 3 = Posted
+    status: i32,
+    updated_at: i64,
+}
+
+static STORE_PATH: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+
+fn init_store_path(path: std::path::PathBuf) {
+    let _ = STORE_PATH.set(path);
+}
+
+fn store_path() -> std::path::PathBuf {
+    if let Some(p) = STORE_PATH.get() {
+        return p.clone();
+    }
+    let base = dirs::data_dir().unwrap_or_else(|| std::path::PathBuf::from("."));
+    base.join("ideabox").join("ideabox-projects.json")
+}
+
+fn load_projects() -> Vec<Project> {
+    let Ok(text) = std::fs::read_to_string(store_path()) else {
+        return Vec::new();
+    };
+    serde_json::from_str(&text).unwrap_or_default()
+}
+
+fn save_projects(projects: &[Project]) {
+    let path = store_path();
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    if let Ok(text) = serde_json::to_string_pretty(projects) {
+        let tmp = path.with_extension("json.tmp");
+        if std::fs::write(&tmp, text).is_ok() {
+            let _ = std::fs::rename(&tmp, &path);
+        }
+    }
+}
+
+fn now_millis() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
+}
+
+/// Civil date (y, m, d) from days since the Unix epoch (Hinnant inverse).
+fn civil_from_days(z_in: i64) -> (i64, i64, i64) {
+    let z = z_in + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    (if m <= 2 { y + 1 } else { y }, m, d)
+}
+
+fn format_updated(ts_millis: i64) -> String {
+    const MONTHS: [&str; 12] = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ];
+    let then_days = ts_millis.div_euclid(86_400_000);
+    let now_days = now_millis().div_euclid(86_400_000);
+    let diff = now_days - then_days;
+    if diff <= 0 {
+        "Today".into()
+    } else if diff == 1 {
+        "Yesterday".into()
+    } else if diff < 30 {
+        format!("{diff}d ago")
+    } else {
+        let (_y, m, d) = civil_from_days(then_days);
+        format!("{d} {}", MONTHS[(m - 1).clamp(0, 11) as usize])
+    }
+}
+
+fn mutate_current(
+    projects: &Arc<std::sync::Mutex<Vec<Project>>>,
+    current: &Arc<std::sync::Mutex<Option<String>>>,
+    f: impl FnOnce(&mut Project),
+) {
+    let id = current
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .clone();
+    let Some(id) = id else { return };
+    let mut guard = projects.lock().unwrap_or_else(|p| p.into_inner());
+    if let Some(p) = guard.iter_mut().find(|p| p.id == id) {
+        f(p);
+        p.updated_at = now_millis();
+        save_projects(&guard);
+    }
+}
+
+fn push_board(ui: &AppWindow, projects: &[Project]) {
+    let mut sorted: Vec<Project> = projects.to_vec();
+    sorted.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
+    let rows: Vec<ProjectRow> = sorted
+        .iter()
+        .map(|p| ProjectRow {
+            id: p.id.clone().into(),
+            topic: p.topic.clone().into(),
+            title: p.title.clone().into(),
+            kind: kind_label(&p.angle_kind).into(),
+            status: p.status,
+            updated: format_updated(p.updated_at).into(),
+        })
+        .collect();
+    ui.set_board_empty(sorted.is_empty());
+    ui.set_board(ModelRc::new(VecModel::from(rows)));
+}
+
+fn apply_outline(ui: &AppWindow, project: &Project) {
+    let rows: Vec<OutlineRow> = project
+        .outline
+        .iter()
+        .map(|(t, done)| OutlineRow {
+            title: t.clone().into(),
+            done: *done,
+        })
+        .collect();
+    ui.set_plan_outline(ModelRc::new(VecModel::from(rows)));
+}
+
+fn apply_plan(ui: &AppWindow, project: &Project) {
+    ui.set_plan_id(project.id.clone().into());
+    ui.set_plan_topic(project.topic.clone().into());
+    ui.set_plan_kind(kind_label(&project.angle_kind).into());
+    ui.set_plan_title(project.title.clone().into());
+    ui.set_plan_hook(project.hook.clone().into());
+    ui.set_plan_desc(project.description.clone().into());
+    ui.set_plan_tags(project.hashtags.join(" ").into());
+    ui.set_plan_status(project.status);
+    apply_outline(ui, project);
+    ui.set_plan_loading(false);
+}
+
+// --- Plan generation (/plan + template fallback) --------------------------
+
+#[derive(Default, serde::Deserialize)]
+struct RemotePlan {
+    #[serde(default)]
+    hook: String,
+    #[serde(default)]
+    outline: Vec<String>,
+    #[serde(default)]
+    description: String,
+    #[serde(default)]
+    hashtags: Vec<String>,
+    #[serde(default)]
+    error: String,
+}
+
+fn template_plan(
+    topic: &str,
+    title: &str,
+    topic_type: i32,
+    angle: i32,
+) -> (String, Vec<String>, String, Vec<String>) {
+    let angle_name = ANGLE_NAMES.get(angle as usize).copied().unwrap_or("Explainer");
+    let hook = match angle {
+        1 => format!(
+            "Everyone has an opinion on {topic} — but most reviews miss the one moment that decides everything. In the next fifteen seconds, I'll show you that moment."
+        ),
+        2 => format!(
+            "You've heard {topic} a hundred times. But there's a theory about it that, once you see it, you can't unsee it — let me show you."
+        ),
+        _ => format!(
+            "There's one thing about {topic} that changes everything once you hear it — and in the next fifteen seconds, I'll show you exactly what it is."
+        ),
+    };
+    let beats: [&str; 3] = [
+        "One story to open: the stakes of the topic",
+        "The detail everyone gets wrong",
+        "The receipts: moments that prove it",
+    ];
+    let outline = vec![
+        "Cold open: pose the hook question".to_string(),
+        format!("Set the scene: what {topic} is"),
+        beats[0].to_string(),
+        beats[1].to_string(),
+        beats[2].to_string(),
+        "Payoff + call to action".to_string(),
+    ];
+    let description = format!(
+        "{title} — a {angle_name} of {topic}. We go past the surface into the moments, choices, and details that actually make it work, and why it still hits today. Stick around for the part most people miss."
+    );
+    let topic_tag: String = topic.chars().filter(|c| c.is_alphanumeric()).collect();
+    let mut hashtags = vec![
+        format!("#{topic_tag}"),
+        if topic_type == 0 {
+            "#MusicExplained".to_string()
+        } else {
+            "#FilmAnalysis".to_string()
+        },
+        format!("#{angle_name}"),
+        "#YouTubeIdeas".to_string(),
+    ];
+    hashtags.dedup();
+    (hook, outline, description, hashtags)
+}
+
+/// Returns (hook, outline, description, hashtags, notice).
+fn fetch_plan(
+    topic: &str,
+    title: &str,
+    topic_type: i32,
+    angle: i32,
+    mood: i32,
+    angle_kind: &str,
+    source_title: &str,
+) -> (String, Vec<String>, String, Vec<String>, Option<String>) {
+    let template = || {
+        let (h, o, d, t) = template_plan(topic, title, topic_type, angle);
+        (h, o, d, t, None)
+    };
+    let Some(base) = option_env!("IDEABOX_BACKEND_URL") else {
+        return template();
+    };
+    let angle_name = ANGLE_NAMES
+        .get(angle as usize)
+        .copied()
+        .unwrap_or("Explainer");
+    let mood_name = ["space mystery", "golden hour", "neon city"]
+        .get(mood as usize)
+        .copied()
+        .unwrap_or("space mystery");
+    let body = serde_json::json!({
+        "topic": topic.trim(),
+        "type": if topic_type == 0 { "song" } else { "film" },
+        "angle": angle_name.to_lowercase(),
+        "mood": mood_name,
+        "title": title,
+        "angleKind": angle_kind,
+        "sourceTitle": source_title,
+    });
+    let fallback = |msg: String| {
+        let (h, o, d, t) = template_plan(topic, title, topic_type, angle);
+        (h, o, d, t, Some(msg))
+    };
+    let resp = match ureq::post(&format!("{base}/plan"))
+        .timeout(std::time::Duration::from_secs(20))
+        .send_json(body)
+    {
+        Ok(r) => r,
+        Err(e) => {
+            eprintln!("ideabox plan request failed: {e:?}");
+            return fallback(match &e {
+                ureq::Error::Status(..) => "Generator hiccup — showing offline plan".into(),
+                _ => "No connection — showing offline plan".into(),
+            });
+        }
+    };
+    let remote: RemotePlan = match resp.into_json() {
+        Ok(v) => v,
+        Err(_) => return fallback("Generator hiccup — showing offline plan".into()),
+    };
+    if remote.hook.trim().is_empty() || remote.outline.len() < 3 || remote.description.trim().is_empty() {
+        return fallback("Generator hiccup — showing offline plan".into());
+    }
+    (
+        remote.hook,
+        remote.outline,
+        remote.description,
+        remote.hashtags,
+        None,
+    )
+}
+
 /// Fetches the wallpaper's Monet seed colors (primary, secondary, tertiary)
 /// via `WallpaperManager.getWallpaperColors`, as packed 0xRRGGBB ints.
 /// Any JNI failure yields `None` and the static palette is used.
+#[cfg(target_os = "android")]
+#[cfg(target_os = "android")]
+fn android_files_dir(app: &slint::android::AndroidApp) -> Option<std::path::PathBuf> {
+    let vm = unsafe { jni::JavaVM::from_raw(app.vm_as_ptr().cast()).ok()? };
+    let mut guard = vm.attach_current_thread().ok()?;
+    let env: &mut jni::JNIEnv = &mut guard;
+    let _ = env.exception_clear();
+    let result = (|| -> Option<std::path::PathBuf> {
+        let activity_thread = env.find_class("android/app/ActivityThread").ok()?;
+        let context = env
+            .call_static_method(
+                &activity_thread,
+                "currentApplication",
+                "()Landroid/app/Application;",
+                &[],
+            )
+            .ok()?
+            .l()
+            .ok()?;
+        let file = env
+            .call_method(&context, "getFilesDir", "()Ljava/io/File;", &[])
+            .ok()?
+            .l()
+            .ok()?;
+        let path_obj = env
+            .call_method(&file, "getPath", "()Ljava/lang/String;", &[])
+            .ok()?
+            .l()
+            .ok()?;
+        let jstr = jni::objects::JString::from(path_obj);
+        let s = env.get_string(&jstr).ok()?.to_string_lossy().into_owned();
+        if s.is_empty() {
+            None
+        } else {
+            Some(std::path::PathBuf::from(s))
+        }
+    })();
+    if result.is_none() {
+        let _ = env.exception_clear();
+    }
+    result
+}
+
 #[cfg(target_os = "android")]
 fn monet_seeds(app: &slint::android::AndroidApp) -> Option<(i32, i32, i32)> {
     // SAFETY: vm_as_ptr is the process JavaVM provided by android-activity;
@@ -1092,6 +1657,9 @@ fn status_bar_dp(app: &slint::android::AndroidApp) -> Option<f32> {
 pub extern "C" fn android_main(app: slint::android::AndroidApp) {
     let seeds = monet_seeds(&app);
     eprintln!("ideabox monet seeds: {seeds:?}");
+    if let Some(dir) = android_files_dir(&app) {
+        init_store_path(dir.join("ideabox-projects.json"));
+    }
     let inset = status_bar_dp(&app);
     slint::android::init(app).expect("failed to initialize the Android backend");
     let ui = setup_window();

@@ -1,4 +1,4 @@
-import { ScrollView, ListView } from "std-widgets.slint";
+import { ScrollView, ListView, TextEdit } from "std-widgets.slint";
 
 // Embedded Roboto Flex instances (from the variable font): normal width
 // for body/labels, expanded width (wdth=125) for headings/display text.
@@ -38,6 +38,20 @@ export struct PackageRow {
     title: string,
     description: string,
     hashtags-text: string,
+}
+
+export struct OutlineRow {
+    title: string,
+    done: bool,
+}
+
+export struct ProjectRow {
+    id: string,
+    topic: string,
+    title: string,
+    kind: string,
+    status: int,
+    updated: string,
 }
 
 // --- Feature forms ---------------------------------------------------------
@@ -593,52 +607,661 @@ component AnglesContent inherits VerticalLayout {
     }
 }
 
-component LibraryContent inherits VerticalLayout {
-    callback show-message(string);
+component StatusChip inherits Rectangle {
+    in property <string> label;
+    in property <bool> selected: false;
+    callback clicked();
 
-    alignment: start;
-    spacing: 16px;
+    height: 32px;
+    border-radius: 16px;
+    background: root.selected ? Theme.primary : Theme.surface-low;
 
-    Text {
-        text: "Saved packages";
-        font-family: "Roboto Flex Expanded";
-        font-size: 14px;
-        font-weight: 500;
-        color: Theme.on-surface;
+    animate background { duration: 250ms; }
+
+    HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 14px;
+        alignment: center;
+
+        Text {
+            text: root.label;
+            font-size: 13px;
+            font-weight: 500;
+            color: root.selected ? Theme.on-primary : Theme.on-surface-variant;
+            vertical-alignment: center;
+
+            animate color { duration: 250ms; }
+        }
+    }
+
+    TouchArea {
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
+// Make step: the working plan for the picked angle — hook, outline
+// checklist, description, tags; everything editable, saved as you go.
+component PlanContent inherits VerticalLayout {
+    in property <string> topic;
+    in property <string> kind;
+    in property <bool> loading: false;
+    in-out property <string> plan-title: "";
+    in-out property <string> plan-hook: "";
+    in-out property <string> plan-desc: "";
+    in-out property <string> plan-tags: "";
+    in property <[OutlineRow]> outline;
+    in property <int> status: 0;
+    callback back-requested();
+    callback title-edited(string);
+    callback hook-edited(string);
+    callback desc-edited(string);
+    callback tags-edited(string);
+    callback outline-edited(int, string);
+    callback outline-toggled(int);
+    callback status-changed(int);
+    callback copy-plan-requested();
+
+    spacing: 12px;
+
+    HorizontalLayout {
+        spacing: 8px;
+
+        Rectangle {
+            width: 40px;
+            height: 40px;
+            border-radius: 20px;
+
+            IconGlyph {
+                x: 8px;
+                y: 8px;
+                source: Icons.back;
+                tint: Theme.on-surface;
+            }
+
+            TouchArea {
+                clicked => {
+                    root.back-requested();
+                }
+            }
+        }
+
+        VerticalLayout {
+            horizontal-stretch: 1;
+            spacing: 2px;
+
+            Text {
+                text: "Make your plan";
+                font-family: "Roboto Flex Expanded";
+                font-size: 20px;
+                font-weight: 600;
+                color: Theme.on-surface;
+            }
+
+            Text {
+                text: root.topic + " • " + root.kind;
+                font-size: 13px;
+                color: Theme.on-surface-variant;
+            }
+        }
+    }
+
+    if root.loading: VerticalLayout {
+        alignment: center;
+        spacing: 8px;
+        padding-top: 40px;
+        padding-bottom: 40px;
+
+        Text {
+            text: "Writing your plan…";
+            font-family: "Roboto Flex Expanded";
+            font-size: 16px;
+            font-weight: 600;
+            color: Theme.on-surface;
+            horizontal-alignment: center;
+        }
+
+        Text {
+            text: "Hook, outline, description and tags — one moment.";
+            font-size: 12px;
+            color: Theme.on-surface-variant;
+            horizontal-alignment: center;
+        }
+    }
+
+    if !root.loading: VerticalLayout {
+        spacing: 14px;
+
+        VerticalLayout {
+            spacing: 6px;
+
+            Text {
+                text: "Title";
+                font-family: "Roboto Flex Expanded";
+                font-size: 13px;
+                font-weight: 600;
+                color: Theme.on-surface;
+            }
+
+            Rectangle {
+                height: 48px;
+                border-radius: 12px;
+                border-width: 1px;
+                border-color: Theme.outline-variant;
+                background: Theme.surface-low;
+
+                TextInput {
+                    x: 14px;
+                    y: 14px;
+                    width: parent.width - 28px;
+                    height: 20px;
+                    font-size: 15px;
+                    font-weight: 500;
+                    color: Theme.on-surface;
+                    single-line: true;
+                    text <=> root.plan-title;
+                    edited => {
+                        root.title-edited(self.text);
+                    }
+                }
+            }
+        }
+
+        VerticalLayout {
+            spacing: 6px;
+
+            Text {
+                text: "Opening hook — first 15 seconds";
+                font-family: "Roboto Flex Expanded";
+                font-size: 13px;
+                font-weight: 600;
+                color: Theme.on-surface;
+            }
+
+            Rectangle {
+                height: 88px;
+                border-radius: 12px;
+                border-width: 1px;
+                border-color: Theme.outline-variant;
+                background: Theme.surface-low;
+
+                TextEdit {
+                    x: 2px;
+                    y: 2px;
+                    width: parent.width - 4px;
+                    height: parent.height - 4px;
+                    font-size: 14px;
+                    wrap: word-wrap;
+                    text <=> root.plan-hook;
+                    edited(t) => {
+                        root.hook-edited(t);
+                    }
+                }
+            }
+        }
+
+        VerticalLayout {
+            spacing: 6px;
+
+            Text {
+                text: "Outline";
+                font-family: "Roboto Flex Expanded";
+                font-size: 13px;
+                font-weight: 600;
+                color: Theme.on-surface;
+            }
+
+            Text {
+                text: "Tick beats off as you shoot.";
+                font-size: 12px;
+                color: Theme.on-surface-variant;
+            }
+
+            VerticalLayout {
+                spacing: 8px;
+
+                for row[idx] in root.outline: HorizontalLayout {
+                    spacing: 10px;
+
+                    Rectangle {
+                        width: 24px;
+                        height: 24px;
+                        border-radius: 6px;
+                        background: row.done ? Theme.primary : transparent;
+                        border-width: row.done ? 0px : 1.5px;
+                        border-color: Theme.outline;
+
+                        if row.done: IconGlyph {
+                            x: 4px;
+                            y: 4px;
+                            source: Icons.check;
+                            tint: Theme.on-primary;
+                        }
+
+                        TouchArea {
+                            clicked => {
+                                root.outline-toggled(idx);
+                            }
+                        }
+                    }
+
+                    Rectangle {
+                        horizontal-stretch: 1;
+                        height: 36px;
+                        border-radius: 10px;
+                        background: Theme.surface-low;
+
+                        TextInput {
+                            x: 12px;
+                            y: 8px;
+                            width: parent.width - 24px;
+                            height: 20px;
+                            font-size: 14px;
+                            color: row.done ? Theme.on-surface-variant : Theme.on-surface;
+                            single-line: true;
+                            text: row.title;
+                            edited => {
+                                root.outline-edited(idx, self.text);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        VerticalLayout {
+            spacing: 6px;
+
+            Text {
+                text: "Description";
+                font-family: "Roboto Flex Expanded";
+                font-size: 13px;
+                font-weight: 600;
+                color: Theme.on-surface;
+            }
+
+            Rectangle {
+                height: 128px;
+                border-radius: 12px;
+                border-width: 1px;
+                border-color: Theme.outline-variant;
+                background: Theme.surface-low;
+
+                TextEdit {
+                    x: 2px;
+                    y: 2px;
+                    width: parent.width - 4px;
+                    height: parent.height - 4px;
+                    font-size: 14px;
+                    wrap: word-wrap;
+                    text <=> root.plan-desc;
+                    edited(t) => {
+                        root.desc-edited(t);
+                    }
+                }
+            }
+        }
+
+        VerticalLayout {
+            spacing: 6px;
+
+            Text {
+                text: "Hashtags";
+                font-family: "Roboto Flex Expanded";
+                font-size: 13px;
+                font-weight: 600;
+                color: Theme.on-surface;
+            }
+
+            Rectangle {
+                height: 48px;
+                border-radius: 12px;
+                border-width: 1px;
+                border-color: Theme.outline-variant;
+                background: Theme.surface-low;
+
+                TextInput {
+                    x: 14px;
+                    y: 14px;
+                    width: parent.width - 28px;
+                    height: 20px;
+                    font-size: 14px;
+                    color: Theme.primary;
+                    single-line: true;
+                    text <=> root.plan-tags;
+                    edited => {
+                        root.tags-edited(self.text);
+                    }
+                }
+            }
+        }
+
+        VerticalLayout {
+            spacing: 6px;
+
+            Text {
+                text: "Board column";
+                font-family: "Roboto Flex Expanded";
+                font-size: 13px;
+                font-weight: 600;
+                color: Theme.on-surface;
+            }
+
+            HorizontalLayout {
+                spacing: 8px;
+
+                StatusChip {
+                    label: "Idea";
+                    selected: root.status == 0;
+                    clicked => {
+                        root.status-changed(0);
+                    }
+                }
+
+                StatusChip {
+                    label: "Scripting";
+                    selected: root.status == 1;
+                    clicked => {
+                        root.status-changed(1);
+                    }
+                }
+
+                StatusChip {
+                    label: "Ready";
+                    selected: root.status == 2;
+                    clicked => {
+                        root.status-changed(2);
+                    }
+                }
+
+                StatusChip {
+                    label: "Posted";
+                    selected: root.status == 3;
+                    clicked => {
+                        root.status-changed(3);
+                    }
+                }
+            }
+        }
+
+        FilledButton {
+            text: "Copy plan";
+            clicked => {
+                root.copy-plan-requested();
+            }
+        }
+    }
+}
+
+component BoardCard inherits Rectangle {
+    in property <string> topic;
+    in property <string> title;
+    in property <string> kind;
+    in property <string> updated;
+    in property <bool> can-left: false;
+    in property <bool> can-right: false;
+    callback clicked();
+    callback move-left();
+    callback move-right();
+
+    border-radius: 16px;
+    background: Theme.surface-low;
+
+    TouchArea {
+        clicked => {
+            root.clicked();
+        }
     }
 
     VerticalLayout {
-        spacing: 12px;
+        padding: 12px;
+        spacing: 4px;
 
-        SavedCard {
-            title: "Interstellar";
-            meta: "Film • Explainer • 3 titles";
-            bookmark-changed(s) => {
-                root.show-message(s ? "Saved to Library" : "Removed from Library");
+        Text {
+            text: root.topic;
+            font-size: 14px;
+            font-weight: 600;
+            color: Theme.on-surface;
+        }
+
+        Text {
+            text: root.title;
+            font-size: 13px;
+            color: Theme.on-surface-variant;
+            wrap: word-wrap;
+        }
+
+        HorizontalLayout {
+            spacing: 8px;
+
+            Text {
+                text: root.kind;
+                font-size: 11px;
+                font-weight: 600;
+                color: Theme.primary;
+            }
+
+            Rectangle {
+                horizontal-stretch: 1;
+                background: transparent;
+            }
+
+            Text {
+                text: root.updated;
+                font-size: 11px;
+                color: Theme.on-surface-variant;
             }
         }
 
-        SavedCard {
-            title: "Yellow";
-            meta: "Song • Coldplay • 3 titles";
-            bookmark-changed(s) => {
-                root.show-message(s ? "Saved to Library" : "Removed from Library");
+        HorizontalLayout {
+            spacing: 8px;
+
+            if root.can-left: Rectangle {
+                height: 28px;
+                border-radius: 14px;
+                background: Theme.surface-container;
+
+                HorizontalLayout {
+                    padding-left: 12px;
+                    padding-right: 12px;
+                    alignment: center;
+
+                    Text {
+                        text: "‹ Back";
+                        font-size: 12px;
+                        font-weight: 500;
+                        color: Theme.on-surface;
+                        vertical-alignment: center;
+                    }
+                }
+
+                TouchArea {
+                    clicked => {
+                        root.move-left();
+                    }
+                }
+            }
+
+            if root.can-right: Rectangle {
+                height: 28px;
+                border-radius: 14px;
+                background: Theme.surface-container;
+
+                HorizontalLayout {
+                    padding-left: 12px;
+                    padding-right: 12px;
+                    alignment: center;
+
+                    Text {
+                        text: "Forward ›";
+                        font-size: 12px;
+                        font-weight: 500;
+                        color: Theme.on-surface;
+                        vertical-alignment: center;
+                    }
+                }
+
+                TouchArea {
+                    clicked => {
+                        root.move-right();
+                    }
+                }
+            }
+        }
+    }
+}
+
+component BoardColumn inherits VerticalLayout {
+    in property <string> label;
+    in property <int> index: 0;
+    in property <[ProjectRow]> board;
+    in property <length> col-width: 260px;
+    callback open-project(string);
+    callback board-move(string, int);
+
+    width: root.col-width;
+    spacing: 8px;
+
+    HorizontalLayout {
+        spacing: 8px;
+
+        Rectangle {
+            width: 22px;
+            height: 22px;
+            background: transparent;
+
+            Rectangle {
+                x: 6px;
+                y: 6px;
+                width: 10px;
+                height: 10px;
+                border-radius: 5px;
+                background: Theme.primary;
             }
         }
 
-        SavedCard {
-            title: "Dune: Part Two";
-            meta: "Film • Review • 2 titles";
-            bookmark-changed(s) => {
-                root.show-message(s ? "Saved to Library" : "Removed from Library");
+        Text {
+            text: root.label;
+            font-family: "Roboto Flex Expanded";
+            font-size: 14px;
+            font-weight: 600;
+            color: Theme.on-surface;
+            vertical-alignment: center;
+        }
+    }
+
+    ScrollView {
+        height: 480px;
+
+        VerticalLayout {
+            alignment: start;
+            spacing: 8px;
+
+            for row in root.board: BoardCard {
+                visible: row.status == root.index;
+                topic: row.topic;
+                title: row.title;
+                kind: row.kind;
+                updated: row.updated;
+                can-left: root.index > 0;
+                can-right: root.index < 3;
+                clicked => {
+                    root.open-project(row.id);
+                }
+                move-left => {
+                    root.board-move(row.id, -1);
+                }
+                move-right => {
+                    root.board-move(row.id, 1);
+                }
             }
         }
+    }
+}
 
-        SavedCard {
-            title: "Spirited Away";
-            meta: "Film • Explainer • 4 titles";
-            bookmark-changed(s) => {
-                root.show-message(s ? "Saved to Library" : "Removed from Library");
+component LibraryContent inherits VerticalLayout {
+    in property <[ProjectRow]> board;
+    in property <bool> is-empty: true;
+    callback open-project(string);
+    callback board-move(string, int);
+
+    alignment: start;
+    spacing: 12px;
+
+    Text {
+        text: "Your board";
+        font-family: "Roboto Flex Expanded";
+        font-size: 20px;
+        font-weight: 600;
+        color: Theme.on-surface;
+    }
+
+    Text {
+        text: "Ideas become videos here. Tap a card to open its plan.";
+        font-size: 13px;
+        color: Theme.on-surface-variant;
+    }
+
+    if root.is-empty: Text {
+        text: "No projects yet — pick an angle on the Create tab and it lands here.";
+        font-size: 13px;
+        color: Theme.on-surface-variant;
+        wrap: word-wrap;
+    }
+
+    ScrollView {
+        height: 540px;
+
+        HorizontalLayout {
+            spacing: 12px;
+
+            BoardColumn {
+                label: "Idea";
+                index: 0;
+                board: root.board;
+                open-project(id) => {
+                    root.open-project(id);
+                }
+                board-move(id, d) => {
+                    root.board-move(id, d);
+                }
+            }
+
+            BoardColumn {
+                label: "Scripting";
+                index: 1;
+                board: root.board;
+                open-project(id) => {
+                    root.open-project(id);
+                }
+                board-move(id, d) => {
+                    root.board-move(id, d);
+                }
+            }
+
+            BoardColumn {
+                label: "Ready";
+                index: 2;
+                board: root.board;
+                open-project(id) => {
+                    root.open-project(id);
+                }
+                board-move(id, d) => {
+                    root.board-move(id, d);
+                }
+            }
+
+            BoardColumn {
+                label: "Posted";
+                index: 3;
+                board: root.board;
+                open-project(id) => {
+                    root.open-project(id);
+                }
+                board-move(id, d) => {
+                    root.board-move(id, d);
+                }
             }
         }
     }
@@ -865,6 +1488,22 @@ export component AppWindow inherits Window {
     in-out property <string> angle-meta-2: "";
     in-out property <image> angle-thumb-2;
 
+    // Make-plan screen + Library board (set from Rust).
+    in-out property <bool> show-plan: false;
+    in-out property <bool> plan-loading: false;
+    in-out property <bool> plan-from-library: false;
+    in-out property <string> plan-id: "";
+    in-out property <string> plan-topic: "";
+    in-out property <string> plan-kind: "";
+    in-out property <string> plan-title: "";
+    in-out property <string> plan-hook: "";
+    in-out property <string> plan-desc: "";
+    in-out property <string> plan-tags: "";
+    in-out property <[OutlineRow]> plan-outline;
+    in-out property <int> plan-status: 0;
+    in-out property <[ProjectRow]> board;
+    in-out property <bool> board-empty: true;
+
     // Snackbar state.
     in-out property <string> snackbar-text: "";
     in-out property <bool> snackbar-visible: false;
@@ -877,6 +1516,17 @@ export component AppWindow inherits Window {
     callback select-set(int);
     callback search-angles(string, int);
     callback apply-nudge(string);
+    callback make-plan();
+    callback open-project(string);
+    callback plan-set-title(string);
+    callback plan-set-hook(string);
+    callback plan-set-desc(string);
+    callback plan-set-tags(string);
+    callback outline-edited(int, string);
+    callback outline-toggled(int);
+    callback plan-set-status(int);
+    callback board-move(string, int);
+    callback copy-plan();
 
     Timer {
         interval: 2500ms;
@@ -930,6 +1580,13 @@ export component AppWindow inherits Window {
         root.search-angles(root.topic-text, root.topic-type);
     }
 
+    function plan-back() {
+        root.show-plan = false;
+        if (root.plan-from-library) {
+            root.destination = 1;
+        }
+    }
+
     function on-trailing() {
         if (root.destination == 1) {
             root.topic-text = "";
@@ -974,15 +1631,19 @@ export component AppWindow inherits Window {
             spacing: 0px;
 
             if root.width < 600px: TopAppBar {
-                title: root.destination == 1 ? "Library" : root.destination == 2 ? "History" : (root.show-angles ? "Pick an angle" : root.show-results ? "Your package" : "IdeaBox");
-                show-logo: root.destination == 0 && !root.show-results && !root.show-angles;
-                show-back: root.destination == 0 && (root.show-results || root.show-angles);
+                title: root.show-plan ? "Your plan" : root.destination == 1 ? "Library" : root.destination == 2 ? "History" : (root.show-angles ? "Pick an angle" : root.show-results ? "Your package" : "IdeaBox");
+                show-logo: root.destination == 0 && !root.show-results && !root.show-angles && !root.show-plan;
+                show-back: (root.destination == 0 && (root.show-results || root.show-angles)) || root.show-plan;
                 trailing-icon: root.destination == 1 ? Icons.add : root.destination == 2 ? Icons.edit : (root.show-results ? Icons.bookmark : Icons.history);
                 trailing-tint: root.destination == 0 && root.show-results && root.saved-package ? Theme.primary : Theme.on-surface-variant;
-                show-theme-toggle: root.destination == 0 && !root.show-results && !root.show-angles;
+                show-theme-toggle: root.destination == 0 && !root.show-results && !root.show-angles && !root.show-plan;
                 back-clicked => {
-                    root.show-results = false;
-                    root.show-angles = false;
+                    if (root.show-plan) {
+                        root.plan-back();
+                    } else {
+                        root.show-results = false;
+                        root.show-angles = false;
+                    }
                 }
                 trailing-clicked => {
                     root.on-trailing();
@@ -1019,7 +1680,7 @@ export component AppWindow inherits Window {
             }
 
             // Compact Create (angles)
-            if root.width < 600px && root.destination == 0 && root.show-angles: ScrollView {
+            if root.width < 600px && root.destination == 0 && root.show-angles && !root.show-plan: ScrollView {
                 opacity: 0;
                 animate opacity { duration: 240ms; easing: ease-out; }
                 init => {
@@ -1057,7 +1718,65 @@ export component AppWindow inherits Window {
                             root.apply-nudge(n);
                         }
                         make-plan-requested => {
-                            root.show-snackbar("Your video plan arrives in Phase 2");
+                            root.plan-loading = true;
+                            root.show-plan = true;
+                            root.plan-from-library = false;
+                            root.make-plan();
+                        }
+                    }
+                }
+            }
+
+            // Make plan (from angles or library)
+            if root.width < 600px && root.destination != 2 && root.show-plan: ScrollView {
+                opacity: 0;
+                animate opacity { duration: 240ms; easing: ease-out; }
+                init => {
+                    self.opacity = 1;
+                }
+
+                VerticalLayout {
+                    alignment: start;
+                    padding-left: 16px;
+                    padding-right: 16px;
+                    padding-bottom: 16px;
+
+                    PlanContent {
+                        topic: root.plan-topic;
+                        kind: root.plan-kind;
+                        loading: root.plan-loading;
+                        plan-title <=> root.plan-title;
+                        plan-hook <=> root.plan-hook;
+                        plan-desc <=> root.plan-desc;
+                        plan-tags <=> root.plan-tags;
+                        outline: root.plan-outline;
+                        status: root.plan-status;
+                        back-requested => {
+                            root.plan-back();
+                        }
+                        title-edited(t) => {
+                            root.plan-set-title(t);
+                        }
+                        hook-edited(t) => {
+                            root.plan-set-hook(t);
+                        }
+                        desc-edited(t) => {
+                            root.plan-set-desc(t);
+                        }
+                        tags-edited(t) => {
+                            root.plan-set-tags(t);
+                        }
+                        outline-edited(i, t) => {
+                            root.outline-edited(i, t);
+                        }
+                        outline-toggled(i) => {
+                            root.outline-toggled(i);
+                        }
+                        status-changed(i) => {
+                            root.plan-set-status(i);
+                        }
+                        copy-plan-requested => {
+                            root.copy-plan();
                         }
                     }
                 }
@@ -1142,7 +1861,7 @@ export component AppWindow inherits Window {
             }
 
             // Compact Library
-            if root.width < 600px && root.destination == 1: ScrollView {
+            if root.width < 600px && root.destination == 1 && !root.show-plan: ScrollView {
                 opacity: 0;
                 animate opacity { duration: 240ms; easing: ease-out; }
                 init => {
@@ -1156,8 +1875,15 @@ export component AppWindow inherits Window {
                     padding-bottom: 16px;
 
                     LibraryContent {
-                        show-message(m) => {
-                            root.show-snackbar(m);
+                        board: root.board;
+                        is-empty: root.board-empty;
+                        open-project(id) => {
+                            root.plan-from-library = true;
+                            root.show-plan = true;
+                            root.open-project(id);
+                        }
+                        board-move(id, d) => {
+                            root.board-move(id, d);
                         }
                     }
                 }
@@ -1245,7 +1971,51 @@ export component AppWindow inherits Window {
                     }
                 }
 
-                if root.show-angles: ScrollView {
+                if root.show-plan: ScrollView {
+                    horizontal-stretch: 1;
+                    vertical-stretch: 1;
+
+                    PlanContent {
+                        topic: root.plan-topic;
+                        kind: root.plan-kind;
+                        loading: root.plan-loading;
+                        plan-title <=> root.plan-title;
+                        plan-hook <=> root.plan-hook;
+                        plan-desc <=> root.plan-desc;
+                        plan-tags <=> root.plan-tags;
+                        outline: root.plan-outline;
+                        status: root.plan-status;
+                        back-requested => {
+                            root.plan-back();
+                        }
+                        title-edited(t) => {
+                            root.plan-set-title(t);
+                        }
+                        hook-edited(t) => {
+                            root.plan-set-hook(t);
+                        }
+                        desc-edited(t) => {
+                            root.plan-set-desc(t);
+                        }
+                        tags-edited(t) => {
+                            root.plan-set-tags(t);
+                        }
+                        outline-edited(i, t) => {
+                            root.outline-edited(i, t);
+                        }
+                        outline-toggled(i) => {
+                            root.outline-toggled(i);
+                        }
+                        status-changed(i) => {
+                            root.plan-set-status(i);
+                        }
+                        copy-plan-requested => {
+                            root.copy-plan();
+                        }
+                    }
+                }
+
+                if root.show-angles && !root.show-plan: ScrollView {
                     horizontal-stretch: 1;
                     vertical-stretch: 1;
 
@@ -1274,12 +2044,15 @@ export component AppWindow inherits Window {
                             root.apply-nudge(n);
                         }
                         make-plan-requested => {
-                            root.show-snackbar("Your video plan arrives in Phase 2");
+                            root.plan-loading = true;
+                            root.show-plan = true;
+                            root.plan-from-library = false;
+                            root.make-plan();
                         }
                     }
                 }
 
-                if root.has-package && !root.show-angles: VerticalLayout {
+                if root.has-package && !root.show-angles && !root.show-plan: VerticalLayout {
                     horizontal-stretch: 1;
                     spacing: 16px;
 
@@ -1332,7 +2105,7 @@ export component AppWindow inherits Window {
                     }
                 }
 
-                if !root.has-package && !root.show-angles: Rectangle {
+                if !root.has-package && !root.show-angles && !root.show-plan: Rectangle {
                     horizontal-stretch: 1;
                     border-radius: 16px;
                     background: Theme.surface-low;
@@ -1399,11 +2172,19 @@ export component AppWindow inherits Window {
                     }
 
                     VerticalLayout {
-                        width: min(760px, root.width - 176px);
+                        width: min(1150px, root.width - 176px);
 
                         LibraryContent {
-                            show-message(m) => {
-                                root.show-snackbar(m);
+                            board: root.board;
+                            is-empty: root.board-empty;
+                            open-project(id) => {
+                                root.plan-from-library = true;
+                                root.destination = 0;
+                                root.show-plan = true;
+                                root.open-project(id);
+                            }
+                            board-move(id, d) => {
+                                root.board-move(id, d);
                             }
                         }
                     }
