@@ -263,6 +263,336 @@ component ResultsContent inherits VerticalLayout {
     }
 }
 
+// One YouTube-style angle card: 16:9 thumbnail, kind chip, title, meta.
+component VideoCard inherits Rectangle {
+    in property <image> thumb;
+    in property <string> kind;
+    in property <string> title;
+    in property <string> meta;
+    in property <bool> selected: false;
+    callback clicked();
+
+    border-radius: 16px;
+    background: root.selected ? Theme.secondary-container : Theme.surface-low;
+    clip: true;
+
+    animate background { duration: 250ms; }
+
+    VerticalLayout {
+        spacing: 0px;
+
+        Rectangle {
+            height: self.width * 0.5625;
+            background: Theme.primary-container;
+
+            if root.thumb.width > 0.0: Image {
+                source: root.thumb;
+                width: 100%;
+                height: 100%;
+            }
+
+            Rectangle {
+                x: 8px;
+                y: 8px;
+                height: 22px;
+                width: kind-label.width + 20px;
+                border-radius: 11px;
+                background: Theme.primary-container;
+
+                kind-label := Text {
+                    x: 10px;
+                    y: 4px;
+                    text: root.kind;
+                    font-family: "Roboto Flex";
+                    font-size: 11px;
+                    font-weight: 600;
+                    color: Theme.on-primary-container;
+                }
+            }
+        }
+
+        VerticalLayout {
+            padding: 12px;
+            spacing: 4px;
+
+            Text {
+                text: root.title;
+                font-family: "Roboto Flex";
+                font-size: 15px;
+                font-weight: 500;
+                color: root.selected ? Theme.on-secondary-container : Theme.on-surface;
+                wrap: word-wrap;
+
+                animate color { duration: 250ms; }
+            }
+
+            Text {
+                text: root.meta;
+                font-size: 12px;
+                color: root.selected ? Theme.on-secondary-container : Theme.on-surface-variant;
+
+                animate color { duration: 250ms; }
+            }
+        }
+    }
+
+    TouchArea {
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
+component NudgeChip inherits Rectangle {
+    in property <string> label;
+    callback clicked();
+
+    height: 32px;
+    border-radius: 16px;
+    background: Theme.primary-container;
+
+    HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 14px;
+        alignment: center;
+
+        Text {
+            text: root.label;
+            font-size: 13px;
+            font-weight: 500;
+            color: Theme.on-primary-container;
+            vertical-alignment: center;
+        }
+    }
+
+    TouchArea {
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
+// Angles step: three derived YouTube cards + nudge controls.
+component AnglesContent inherits VerticalLayout {
+    in property <string> topic;
+    in-out property <int> angle-sel: 0;
+    in property <bool> loading: false;
+    in property <bool> nudge-busy: false;
+    in property <string> kind-0;
+    in property <string> title-0;
+    in property <string> meta-0;
+    in property <image> thumb-0;
+    in property <string> kind-1;
+    in property <string> title-1;
+    in property <string> meta-1;
+    in property <image> thumb-1;
+    in property <string> kind-2;
+    in property <string> title-2;
+    in property <string> meta-2;
+    in property <image> thumb-2;
+    in-out property <string> nudge-text: "";
+    callback back-requested();
+    callback apply-nudge(string);
+    callback make-plan-requested();
+
+    spacing: 12px;
+
+    HorizontalLayout {
+        spacing: 8px;
+
+        Rectangle {
+            width: 40px;
+            height: 40px;
+            border-radius: 20px;
+
+            IconGlyph {
+                x: 8px;
+                y: 8px;
+                source: Icons.back;
+                tint: Theme.on-surface;
+            }
+
+            TouchArea {
+                clicked => {
+                    root.back-requested();
+                }
+            }
+        }
+
+        VerticalLayout {
+            horizontal-stretch: 1;
+            spacing: 2px;
+
+            Text {
+                text: "Angles for " + root.topic;
+                font-family: "Roboto Flex Expanded";
+                font-size: 20px;
+                font-weight: 600;
+                color: Theme.on-surface;
+            }
+
+            Text {
+                text: "Three ways in. Tap one, then nudge it.";
+                font-size: 13px;
+                color: Theme.on-surface-variant;
+            }
+        }
+    }
+
+    if root.loading: VerticalLayout {
+        alignment: center;
+        spacing: 8px;
+        padding-top: 40px;
+        padding-bottom: 40px;
+
+        Text {
+            text: "Finding angles on YouTube…";
+            font-family: "Roboto Flex Expanded";
+            font-size: 16px;
+            font-weight: 600;
+            color: Theme.on-surface;
+            horizontal-alignment: center;
+        }
+
+        Text {
+            text: "Real videos, real thumbnails — one moment.";
+            font-size: 12px;
+            color: Theme.on-surface-variant;
+            horizontal-alignment: center;
+        }
+    }
+
+    if !root.loading && root.title-0 != "": VideoCard {
+        thumb: root.thumb-0;
+        kind: root.kind-0;
+        title: root.title-0;
+        meta: root.meta-0;
+        selected: root.angle-sel == 0;
+        clicked => {
+            root.angle-sel = 0;
+        }
+    }
+
+    if !root.loading && root.title-1 != "": VideoCard {
+        thumb: root.thumb-1;
+        kind: root.kind-1;
+        title: root.title-1;
+        meta: root.meta-1;
+        selected: root.angle-sel == 1;
+        clicked => {
+            root.angle-sel = 1;
+        }
+    }
+
+    if !root.loading && root.title-2 != "": VideoCard {
+        thumb: root.thumb-2;
+        kind: root.kind-2;
+        title: root.title-2;
+        meta: root.meta-2;
+        selected: root.angle-sel == 2;
+        clicked => {
+            root.angle-sel = 2;
+        }
+    }
+
+    Text {
+        text: "Nudge the pick";
+        font-family: "Roboto Flex Expanded";
+        font-size: 14px;
+        font-weight: 600;
+        color: Theme.on-surface;
+    }
+
+    VerticalLayout {
+        spacing: 8px;
+
+        HorizontalLayout {
+            spacing: 8px;
+
+            NudgeChip {
+                label: "Shorter";
+                clicked => {
+                    root.apply-nudge("shorter");
+                }
+            }
+
+            NudgeChip {
+                label: "More mysterious";
+                clicked => {
+                    root.apply-nudge("more mysterious");
+                }
+            }
+        }
+
+        HorizontalLayout {
+            spacing: 8px;
+
+            NudgeChip {
+                label: "More curious";
+                clicked => {
+                    root.apply-nudge("more curious");
+                }
+            }
+
+            NudgeChip {
+                label: "More formal";
+                clicked => {
+                    root.apply-nudge("more formal");
+                }
+            }
+        }
+    }
+
+    HorizontalLayout {
+        spacing: 8px;
+
+        Rectangle {
+            horizontal-stretch: 1;
+            height: 48px;
+            border-radius: 12px;
+            border-width: 1px;
+            border-color: Theme.outline-variant;
+            background: transparent;
+
+            if root.nudge-text == "": Text {
+                x: 14px;
+                y: 14px;
+                text: "Try: more mysterious, shorter…";
+                font-size: 14px;
+                color: Theme.on-surface-variant;
+            }
+
+            TextInput {
+                x: 14px;
+                y: 14px;
+                width: parent.width - 28px;
+                height: 20px;
+                font-size: 14px;
+                color: Theme.on-surface;
+                single-line: true;
+                text <=> root.nudge-text;
+            }
+        }
+
+        FilledButton {
+            text: root.nudge-busy ? "Applying…" : "Apply";
+            clicked => {
+                if (root.nudge-text != "") {
+                    root.apply-nudge(root.nudge-text);
+                    root.nudge-text = "";
+                }
+            }
+        }
+    }
+
+    FilledButton {
+        text: "Make my plan";
+        clicked => {
+            root.make-plan-requested();
+        }
+    }
+}
+
 component LibraryContent inherits VerticalLayout {
     callback show-message(string);
 
@@ -517,6 +847,24 @@ export component AppWindow inherits Window {
     in-out property <[PackageRow]> packages;
     in-out property <int> selected-package: 0;
 
+    // YouTube angles flow (set from Rust on search/nudge).
+    in-out property <bool> show-angles: false;
+    in-out property <bool> angles-loading: false;
+    in-out property <int> angle-sel: 0;
+    in-out property <bool> nudge-busy: false;
+    in-out property <string> angle-kind-0: "";
+    in-out property <string> angle-title-0: "";
+    in-out property <string> angle-meta-0: "";
+    in-out property <image> angle-thumb-0;
+    in-out property <string> angle-kind-1: "";
+    in-out property <string> angle-title-1: "";
+    in-out property <string> angle-meta-1: "";
+    in-out property <image> angle-thumb-1;
+    in-out property <string> angle-kind-2: "";
+    in-out property <string> angle-title-2: "";
+    in-out property <string> angle-meta-2: "";
+    in-out property <image> angle-thumb-2;
+
     // Snackbar state.
     in-out property <string> snackbar-text: "";
     in-out property <bool> snackbar-visible: false;
@@ -527,6 +875,8 @@ export component AppWindow inherits Window {
     callback generate(string, int, int, int);
     callback copy-text(string);
     callback select-set(int);
+    callback search-angles(string, int);
+    callback apply-nudge(string);
 
     Timer {
         interval: 2500ms;
@@ -565,6 +915,19 @@ export component AppWindow inherits Window {
         root.package-loading = true;
         root.destination = 0;
         root.show-results = true;
+    }
+
+    function start-search() {
+        if (root.topic-text == "") {
+            root.show-snackbar("Enter a song or film first");
+            return;
+        }
+        root.show-angles = true;
+        root.show-results = false;
+        root.angles-loading = true;
+        root.angle-sel = 0;
+        root.destination = 0;
+        root.search-angles(root.topic-text, root.topic-type);
     }
 
     function on-trailing() {
@@ -611,14 +974,15 @@ export component AppWindow inherits Window {
             spacing: 0px;
 
             if root.width < 600px: TopAppBar {
-                title: root.destination == 1 ? "Library" : root.destination == 2 ? "History" : (root.show-results ? "Your package" : "IdeaBox");
-                show-logo: root.destination == 0 && !root.show-results;
-                show-back: root.destination == 0 && root.show-results;
+                title: root.destination == 1 ? "Library" : root.destination == 2 ? "History" : (root.show-angles ? "Pick an angle" : root.show-results ? "Your package" : "IdeaBox");
+                show-logo: root.destination == 0 && !root.show-results && !root.show-angles;
+                show-back: root.destination == 0 && (root.show-results || root.show-angles);
                 trailing-icon: root.destination == 1 ? Icons.add : root.destination == 2 ? Icons.edit : (root.show-results ? Icons.bookmark : Icons.history);
                 trailing-tint: root.destination == 0 && root.show-results && root.saved-package ? Theme.primary : Theme.on-surface-variant;
-                show-theme-toggle: root.destination == 0 && !root.show-results;
+                show-theme-toggle: root.destination == 0 && !root.show-results && !root.show-angles;
                 back-clicked => {
                     root.show-results = false;
+                    root.show-angles = false;
                 }
                 trailing-clicked => {
                     root.on-trailing();
@@ -629,7 +993,7 @@ export component AppWindow inherits Window {
             }
 
             // Compact Create (input)
-            if root.width < 600px && root.destination == 0 && !root.show-results: ScrollView {
+            if root.width < 600px && root.destination == 0 && !root.show-results && !root.show-angles: ScrollView {
                 opacity: 0;
                 animate opacity { duration: 240ms; easing: ease-out; }
                 init => {
@@ -648,14 +1012,59 @@ export component AppWindow inherits Window {
                         topic-type <=> root.topic-type;
                         video-angle <=> root.video-angle;
                         generate-requested => {
-                            root.do-generate();
+                            root.start-search();
+                        }
+                    }
+                }
+            }
+
+            // Compact Create (angles)
+            if root.width < 600px && root.destination == 0 && root.show-angles: ScrollView {
+                opacity: 0;
+                animate opacity { duration: 240ms; easing: ease-out; }
+                init => {
+                    self.opacity = 1;
+                }
+
+                VerticalLayout {
+                    alignment: start;
+                    padding-left: 16px;
+                    padding-right: 16px;
+                    padding-bottom: 16px;
+
+                    AnglesContent {
+                        topic: root.topic-text;
+                        angle-sel <=> root.angle-sel;
+                        loading: root.angles-loading;
+                        nudge-busy: root.nudge-busy;
+                        kind-0: root.angle-kind-0;
+                        title-0: root.angle-title-0;
+                        meta-0: root.angle-meta-0;
+                        thumb-0: root.angle-thumb-0;
+                        kind-1: root.angle-kind-1;
+                        title-1: root.angle-title-1;
+                        meta-1: root.angle-meta-1;
+                        thumb-1: root.angle-thumb-1;
+                        kind-2: root.angle-kind-2;
+                        title-2: root.angle-title-2;
+                        meta-2: root.angle-meta-2;
+                        thumb-2: root.angle-thumb-2;
+                        back-requested => {
+                            root.show-angles = false;
+                        }
+                        apply-nudge(n) => {
+                            root.nudge-busy = true;
+                            root.apply-nudge(n);
+                        }
+                        make-plan-requested => {
+                            root.show-snackbar("Your video plan arrives in Phase 2");
                         }
                     }
                 }
             }
 
             // Compact Create (results)
-            if root.width < 600px && root.destination == 0 && root.show-results: VerticalLayout {
+            if root.width < 600px && root.destination == 0 && root.show-results && !root.show-angles: VerticalLayout {
                 opacity: 0;
                 animate opacity { duration: 240ms; easing: ease-out; }
                 init => {
@@ -829,14 +1238,48 @@ export component AppWindow inherits Window {
                                 topic-type <=> root.topic-type;
                                 video-angle <=> root.video-angle;
                                 generate-requested => {
-                                    root.do-generate();
+                                    root.start-search();
                                 }
                             }
                         }
                     }
                 }
 
-                if root.has-package: VerticalLayout {
+                if root.show-angles: ScrollView {
+                    horizontal-stretch: 1;
+                    vertical-stretch: 1;
+
+                    AnglesContent {
+                        topic: root.topic-text;
+                        angle-sel <=> root.angle-sel;
+                        loading: root.angles-loading;
+                        nudge-busy: root.nudge-busy;
+                        kind-0: root.angle-kind-0;
+                        title-0: root.angle-title-0;
+                        meta-0: root.angle-meta-0;
+                        thumb-0: root.angle-thumb-0;
+                        kind-1: root.angle-kind-1;
+                        title-1: root.angle-title-1;
+                        meta-1: root.angle-meta-1;
+                        thumb-1: root.angle-thumb-1;
+                        kind-2: root.angle-kind-2;
+                        title-2: root.angle-title-2;
+                        meta-2: root.angle-meta-2;
+                        thumb-2: root.angle-thumb-2;
+                        back-requested => {
+                            root.show-angles = false;
+                        }
+                        apply-nudge(n) => {
+                            root.nudge-busy = true;
+                            root.apply-nudge(n);
+                        }
+                        make-plan-requested => {
+                            root.show-snackbar("Your video plan arrives in Phase 2");
+                        }
+                    }
+                }
+
+                if root.has-package && !root.show-angles: VerticalLayout {
                     horizontal-stretch: 1;
                     spacing: 16px;
 
@@ -889,7 +1332,7 @@ export component AppWindow inherits Window {
                     }
                 }
 
-                if !root.has-package: Rectangle {
+                if !root.has-package && !root.show-angles: Rectangle {
                     horizontal-stretch: 1;
                     border-radius: 16px;
                     background: Theme.surface-low;
