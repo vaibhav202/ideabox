@@ -825,6 +825,11 @@ async function handleImage(env, body) {
       }
     } catch (e) {
       lastAiError = String(e?.message || e).slice(0, 300);
+      // Daily free allocation exhausted: fail fast with a distinct code
+      // instead of falling through to slow fallbacks for every shot.
+      if (/free allocation|neurons/i.test(lastAiError)) {
+        return json({ error: "ai_quota" }, 503);
+      }
     }
   }
 
@@ -842,12 +847,17 @@ async function handleImage(env, body) {
     `https://image.pollinations.ai/prompt/${encodeURIComponent(prompt)}` +
     `?width=${width}&height=${height}&model=flux&nologo=true&seed=${seed % 100000}`;
   let upstream;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 20_000);
   try {
     upstream = await fetch(url, {
       headers: { "User-Agent": "Mozilla/5.0 (X11; Linux x86_64)" },
+      signal: controller.signal,
     });
   } catch {
     return json({ error: "image_upstream", status: 0, detail: lastAiError }, 502);
+  } finally {
+    clearTimeout(timer);
   }
   if (!upstream.ok) {
     return json({ error: "image_upstream", status: upstream.status, detail: lastAiError }, 502);

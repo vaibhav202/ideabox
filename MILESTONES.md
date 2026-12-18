@@ -499,3 +499,9 @@ Following "IdeaBox video studio agent prompt.md". Host verification tooling: sta
 
 - The recurring "Generator hiccup — could not write shots" was reproduced: Groq's strict-schema validation fails intermittently on the long nested shot list (`json_validate_failed`, empty generation). `/scenes` now asks for plain JSON (`json_object` mode, exact shape stated in the prompt), sanitizes the shape in code, uses temperature 0.5, a 6000-token budget (truncation was one cause), three attempts, and a model fallback chain `openai/gpt-oss-20b,openai/gpt-oss-120b` (separate free quota per model). Live: 3 of 4 fresh generations succeed; the remaining failure is Groq's TPM rate limit (8k tokens/min on 120b), which is transient.
 - The app no longer collapses every failure into one string: `rate_limited` -> "Too many tries in a minute…", `upstream` -> "The AI model is busy or out of quota — try again shortly", network -> "No connection…". The Worker's error code is parsed from the response body.
+
+## 2026-12-18 — M8.6: Fail fast when the daily AI quota is used up
+
+- Why shot generation "took forever and stopped after one": with the Workers AI free allocation exhausted, every /image call failed at FLUX and then hung in the Pollinations fallback (no timeout) for each shot, while the one image that appeared came from the KV cache. The app kept marching through shots with no visible progress.
+- Worker: quota errors from Workers AI now return `503 {error:"ai_quota"}` immediately instead of falling through, and the Pollinations fallback fetch has a 20 s abort timeout.
+- App: a 503 from /tts or /image stops the whole generation loop (not just the current scene) and the status says "Daily free AI quota is used up (it resets at 00:00 UTC) — saved X/Y voices, Z/W shots". Verified live: /image now answers `{"error":"ai_quota"}` in 0.7 s.

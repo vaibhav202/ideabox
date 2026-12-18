@@ -1168,6 +1168,7 @@ fn setup_window() -> AppWindow {
             let seed = plan_seed(&plan_id);
             let mut audio_done = 0usize;
             let mut image_done = 0usize;
+            let mut quota_out = false;
             for i in 0..total {
                 let narration = states[i].narration.clone();
                 report(
@@ -1183,7 +1184,12 @@ fn setup_window() -> AppWindow {
                         save_media(&plan_id, &format!("scene-{i}.mp3"), &bytes);
                         audio_done += 1;
                     }
-                    Err(503) => break,
+                    Err(503) => {
+                        // Server out of media (daily AI quota or missing
+                        // key): every further call would fail too.
+                        quota_out = true;
+                        break;
+                    }
                     Err(_) => {}
                 }
                 let shot_count = states[i].shots.len();
@@ -1224,15 +1230,25 @@ fn setup_window() -> AppWindow {
                                 true,
                             );
                         }
-                        Err(503) => break,
+                        Err(503) => {
+                            quota_out = true;
+                            break;
+                        }
                         Err(_) => {}
                     }
                 }
                 write_scenes_json(&plan_id, &states);
+                if quota_out {
+                    break;
+                }
             }
             write_pack(&plan_id, &project);
             let final_status = if audio_done == total && image_done == total_shots {
                 format!("Ready: {total} scenes, {total_shots} shots with voice on this device")
+            } else if quota_out {
+                format!(
+                    "Daily free AI quota is used up (it resets at 00:00 UTC) — saved {audio_done}/{total} voices, {image_done}/{total_shots} shots"
+                )
             } else if audio_done == 0 && image_done == 0 {
                 "The server could not create voice or images right now".to_string()
             } else {
