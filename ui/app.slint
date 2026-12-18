@@ -484,7 +484,7 @@ component VideoCard inherits Rectangle {
         spacing: 0px;
 
         Rectangle {
-            height: self.width * 0.5625;
+            height: min(self.width * 0.5625, 320px);
             background: Theme.primary-container;
 
             if root.thumb.width > 0.0: Image {
@@ -2267,96 +2267,114 @@ export component AppWindow inherits Window {
                     horizontal-stretch: 1;
                     vertical-stretch: 1;
 
-                    PlanContent {
-                        topic: root.plan-topic;
-                        kind: root.plan-kind;
-                        loading: root.plan-loading;
-                        plan-title <=> root.plan-title;
-                        plan-hook <=> root.plan-hook;
-                        plan-desc <=> root.plan-desc;
-                        plan-tags <=> root.plan-tags;
-                        outline: root.plan-outline;
-                        scenes: root.scenes;
-                        narration-busy: root.narration-busy;
-                        narration-status: root.narration-status;
-                        video-busy: root.video-busy;
-                        video-status: root.video-status;
-                        video-ready: root.video-ready;
-                        img-orientation <=> root.img-orientation;
-                        tts-voice <=> root.tts-voice;
-                        style-index <=> root.style-index;
-                        format-index <=> root.format-index;
-                        all-done: root.outline-all-done;
-                        title-edited(t) => {
-                            root.plan-set-title(t);
+                    HorizontalLayout {
+                        Rectangle {
+                            horizontal-stretch: 1;
+                            background: transparent;
                         }
-                        hook-edited(t) => {
-                            root.plan-set-hook(t);
+
+                        VerticalLayout {
+                            width: min(760px, root.width - 176px);
+
+                        PlanContent {
+                            topic: root.plan-topic;
+                            kind: root.plan-kind;
+                            loading: root.plan-loading;
+                            plan-title <=> root.plan-title;
+                            plan-hook <=> root.plan-hook;
+                            plan-desc <=> root.plan-desc;
+                            plan-tags <=> root.plan-tags;
+                            outline: root.plan-outline;
+                            scenes: root.scenes;
+                            narration-busy: root.narration-busy;
+                            narration-status: root.narration-status;
+                            video-busy: root.video-busy;
+                            video-status: root.video-status;
+                            video-ready: root.video-ready;
+                            img-orientation <=> root.img-orientation;
+                            tts-voice <=> root.tts-voice;
+                            style-index <=> root.style-index;
+                            format-index <=> root.format-index;
+                            all-done: root.outline-all-done;
+                            title-edited(t) => {
+                                root.plan-set-title(t);
+                            }
+                            hook-edited(t) => {
+                                root.plan-set-hook(t);
+                            }
+                            desc-edited(t) => {
+                                root.plan-set-desc(t);
+                            }
+                            tags-edited(t) => {
+                                root.plan-set-tags(t);
+                            }
+                            outline-edited(i, t) => {
+                                root.outline-edited(i, t);
+                            }
+                            outline-toggled(i) => {
+                                root.outline-toggled(i);
+                            }
+                            outline-all-requested => {
+                                root.outline-all();
+                            }
+                            copy-plan-requested => {
+                                root.copy-plan();
+                            }
+                            copy-part-requested(i) => {
+                                root.copy-part(i);
+                            }
+                            narration-clicked(t) => {
+                                root.copy-text(t);
+                                root.show-snackbar("Narration copied");
+                            }
+                            narrate-requested => {
+                                root.narrate-video();
+                            }
+                            compile-requested => {
+                                root.compile-video();
+                            }
+                            open-requested => {
+                                root.open-video();
+                            }
+                            share-requested => {
+                                root.share-video();
+                            }
+                            orientation-edited(i) => {
+                                root.orientation-edited(i);
+                            }
+                            voice-edited(i) => {
+                                root.voice-edited(i);
+                            }
+                            style-edited(i) => {
+                                root.style-edited(i);
+                            }
+                            format-edited(i) => {
+                                root.format-edited(i);
+                            }
+                            narration-edited(i, t) => {
+                                root.narration-edited(i, t);
+                            }
+                            shot-regenerate(i, j) => {
+                                root.shot-regenerate(i, j);
+                            }
+                            shot-motion(i, j) => {
+                                root.shot-motion(i, j);
+                            }
+                            shot-remove(i, j) => {
+                                root.shot-remove(i, j);
+                            }
+                            share-pack-requested => {
+                                root.share-pack();
+                            }
                         }
-                        desc-edited(t) => {
-                            root.plan-set-desc(t);
+
                         }
-                        tags-edited(t) => {
-                            root.plan-set-tags(t);
+
+                        Rectangle {
+                            horizontal-stretch: 1;
+                            background: transparent;
                         }
-                        outline-edited(i, t) => {
-                            root.outline-edited(i, t);
-                        }
-                        outline-toggled(i) => {
-                            root.outline-toggled(i);
-                        }
-                        outline-all-requested => {
-                            root.outline-all();
-                        }
-                        copy-plan-requested => {
-                            root.copy-plan();
-                        }
-                        copy-part-requested(i) => {
-                            root.copy-part(i);
-                        }
-                        narration-clicked(t) => {
-                            root.copy-text(t);
-                            root.show-snackbar("Narration copied");
-                        }
-                        narrate-requested => {
-                            root.narrate-video();
-                        }
-                        compile-requested => {
-                            root.compile-video();
-                        }
-                        open-requested => {
-                            root.open-video();
-                        }
-                        share-requested => {
-                            root.share-video();
-                        }
-                        orientation-edited(i) => {
-                            root.orientation-edited(i);
-                        }
-                        voice-edited(i) => {
-                            root.voice-edited(i);
-                        }
-                        style-edited(i) => {
-                            root.style-edited(i);
-                        }
-                        format-edited(i) => {
-                            root.format-edited(i);
-                        }
-                        narration-edited(i, t) => {
-                            root.narration-edited(i, t);
-                        }
-                        shot-regenerate(i, j) => {
-                            root.shot-regenerate(i, j);
-                        }
-                        shot-motion(i, j) => {
-                            root.shot-motion(i, j);
-                        }
-                        shot-remove(i, j) => {
-                            root.shot-remove(i, j);
-                        }
-                        share-pack-requested => {
-                            root.share-pack();
-                        }
+
                     }
                 }
 
@@ -2366,24 +2384,42 @@ export component AppWindow inherits Window {
                     vertical-stretch: 1;
                     content-width: self.width;
 
-                    AnglesContent {
-                        width: 100%;
-                        horizontal-stretch: 1;
-                        topic: root.topic-text;
-                        angle-sel <=> root.angle-sel;
-                        loading: root.angles-loading;
-                        nudge-busy: root.nudge-busy;
-                        ideas: root.ideas;
-                        apply-nudge(n) => {
-                            root.nudge-busy = true;
-                            root.apply-nudge(n);
+                    HorizontalLayout {
+                        Rectangle {
+                            horizontal-stretch: 1;
+                            background: transparent;
                         }
-                        make-plan-requested => {
-                            root.plan-loading = true;
-                            root.show-plan = true;
-                            root.plan-from-library = false;
-                            root.make-plan();
+
+                        VerticalLayout {
+                            width: min(680px, root.width - 176px);
+
+                        AnglesContent {
+                            width: 100%;
+                            horizontal-stretch: 1;
+                            topic: root.topic-text;
+                            angle-sel <=> root.angle-sel;
+                            loading: root.angles-loading;
+                            nudge-busy: root.nudge-busy;
+                            ideas: root.ideas;
+                            apply-nudge(n) => {
+                                root.nudge-busy = true;
+                                root.apply-nudge(n);
+                            }
+                            make-plan-requested => {
+                                root.plan-loading = true;
+                                root.show-plan = true;
+                                root.plan-from-library = false;
+                                root.make-plan();
+                            }
                         }
+
+                        }
+
+                        Rectangle {
+                            horizontal-stretch: 1;
+                            background: transparent;
+                        }
+
                     }
                 }
 
