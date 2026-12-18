@@ -1168,6 +1168,89 @@ fn setup_window() -> AppWindow {
         });
     });
 
+    // Compile the downloaded scene assets into one MP4 on-device (Android
+    // MediaCodec/MediaMuxer via the Java VideoComposer). A poller thread
+    // mirrors the composer's static progress fields into the status line.
+    let weak_cv = ui.as_weak();
+    let projects_cv = projects_state.clone();
+    let current_cv = current_state.clone();
+    let composing = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    ui.on_compile_video(move || {
+        let id = current_cv.lock().unwrap_or_else(|p| p.into_inner()).clone();
+        let project = {
+            let guard = projects_cv.lock().unwrap_or_else(|p| p.into_inner());
+            guard.iter().find(|p| Some(&p.id) == id.as_ref()).cloned()
+        };
+        let (Some(project), Some(ui)) = (project, weak_cv.upgrade()) else {
+            return;
+        };
+        if composing.swap(true, std::sync::atomic::Ordering::SeqCst) {
+            return;
+        }
+        let dir = media_dir(&project.id);
+        let has_scenes = std::fs::read_dir(&dir)
+            .map(|entries| {
+                entries.flatten().any(|e| {
+                    e.file_name().to_string_lossy().starts_with("scene-")
+                        && e.file_name().to_string_lossy().ends_with(".mp3")
+                })
+            })
+            .unwrap_or(false);
+        if !has_scenes {
+            composing.store(false, std::sync::atomic::Ordering::SeqCst);
+            ui.set_video_status(
+                "Create the narrated explainer first — scenes come before compiling".into(),
+            );
+            return;
+        }
+        ui.set_video_busy(true);
+        ui.set_video_status("Preparing scenes…".into());
+        let weak_poll = weak_cv.clone();
+        let composing_poll = composing.clone();
+        std::thread::spawn(move || {
+            while composing_poll.load(std::sync::atomic::Ordering::SeqCst) {
+                std::thread::sleep(std::time::Duration::from_millis(800));
+                if let Some((pct, label)) = composer_progress() {
+                    let weak = weak_poll.clone();
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(ui) = weak.upgrade() {
+                            // The completion handler clears busy in the same
+                            // task it writes the final status; never let a
+                            // late poll overwrite that final message.
+                            if ui.get_video_busy() {
+                                ui.set_video_status(
+                                    format!("Compiling video… {label} ({pct}%)").into(),
+                                );
+                            }
+                        }
+                    });
+                }
+            }
+        });
+        let weak = weak_cv.clone();
+        let composing_done = composing.clone();
+        let output = dir.join("video.mp4");
+        std::thread::spawn(move || {
+            let result = android_compose_video(&dir, &output);
+            composing_done.store(false, std::sync::atomic::Ordering::SeqCst);
+            let _ = slint::invoke_from_event_loop(move || {
+                if let Some(ui) = weak.upgrade() {
+                    ui.set_video_busy(false);
+                    match result {
+                        Ok(path) => {
+                            ui.set_video_status(format!("Video saved to {path}").into());
+                            ui.set_snackbar_text("Video compiled".into());
+                            ui.set_snackbar_visible(true);
+                        }
+                        Err(e) => {
+                            ui.set_video_status(format!("Video compile failed: {e}").into());
+                        }
+                    }
+                }
+            });
+        });
+    });
+
     ui
 }
 
@@ -1545,6 +1628,8 @@ fn apply_plan(ui: &AppWindow, project: &Project) {
     ui.set_scenes(ModelRc::new(VecModel::from(Vec::<SceneRow>::new())));
     ui.set_narration_busy(false);
     ui.set_narration_status("".into());
+    ui.set_video_busy(false);
+    ui.set_video_status("".into());
     ui.set_plan_id(project.id.clone().into());
     ui.set_plan_topic(project.topic.clone().into());
     ui.set_plan_kind(kind_label(&project.angle_kind).into());
@@ -2037,6 +2122,143 @@ static ANDROID_VM: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
 #[cfg(target_os = "android")]
 fn init_clipboard(vm: *mut std::ffi::c_void) {
     let _ = ANDROID_VM.set(vm as usize);
+}
+
+// --- On-device video composition (Java VideoComposer via JNI) --------------
+//
+// android.media MediaCodec/MediaMuxer do the encoding/muxing (the hardware
+// equivalent of ffmpeg's encode stage — Workers cannot run ffmpeg binaries
+// at all, and the assets already live on the phone). The Java side is in
+// java/com/ideabox/VideoComposer.java, compiled into the APK by cargo-apk2.
+
+#[cfg(target_os = "android")]
+fn load_composer_class<'local>(
+    env: &mut jni::JNIEnv<'local>,
+) -> Option<(jni::objects::JClass<'local>, jni::objects::JObject<'local>)> {
+    let activity_thread = env.find_class("android/app/ActivityThread").ok()?;
+    let context = env
+        .call_static_method(
+            &activity_thread,
+            "currentApplication",
+            "()Landroid/app/Application;",
+            &[],
+        )
+        .ok()?
+        .l()
+        .ok()?;
+    let loader = env
+        .call_method(&context, "getClassLoader", "()Ljava/lang/ClassLoader;", &[])
+        .ok()?
+        .l()
+        .ok()?;
+    let name = env.new_string("com.ideabox.VideoComposer").ok()?;
+    let class_obj = env
+        .call_method(
+            &loader,
+            "loadClass",
+            "(Ljava/lang/String;)Ljava/lang/Class;",
+            &[jni::objects::JValue::Object(&name)],
+        )
+        .ok()?
+        .l()
+        .ok()?;
+    let class = jni::objects::JClass::from(class_obj);
+    Some((class, context))
+}
+
+/// (percent, label) published by the Java composer; polled for the UI.
+#[cfg(target_os = "android")]
+fn composer_progress() -> Option<(i32, String)> {
+    let vm_ptr = *ANDROID_VM.get()? as *mut std::ffi::c_void;
+    let vm = unsafe { jni::JavaVM::from_raw(vm_ptr.cast()).ok()? };
+    let mut guard = vm.attach_current_thread().ok()?;
+    let env: &mut jni::JNIEnv = &mut guard;
+    let _ = env.exception_clear();
+    let (class, _) = load_composer_class(env)?;
+    let pct = env
+        .get_static_field(&class, "progressPercent", "I")
+        .ok()?
+        .i()
+        .ok()?;
+    let label_obj = env
+        .get_static_field(&class, "progressLabel", "Ljava/lang/String;")
+        .ok()?
+        .l()
+        .ok()?;
+    let jstring = unsafe { jni::objects::JString::from_raw(label_obj.as_raw()) };
+    let label = env.get_string(&jstring).ok()?.to_str().ok()?.to_string();
+    Some((pct, label))
+}
+
+#[cfg(not(target_os = "android"))]
+fn composer_progress() -> Option<(i32, String)> {
+    None
+}
+
+/// Runs the Java composer on the calling thread; returns where the finished
+/// video was saved (e.g. "Movies/IdeaBox/ideabox-….mp4").
+#[cfg(target_os = "android")]
+fn android_compose_video(
+    media_dir: &std::path::Path,
+    output: &std::path::Path,
+) -> Result<String, String> {
+    let Some(&stored) = ANDROID_VM.get() else {
+        return Err("Android runtime not ready".into());
+    };
+    let vm_ptr = stored as *mut std::ffi::c_void;
+    let vm = unsafe { jni::JavaVM::from_raw(vm_ptr.cast()).map_err(|e| e.to_string())? };
+    let mut guard = vm
+        .attach_current_thread()
+        .map_err(|e| format!("attach failed: {e}"))?;
+    let env: &mut jni::JNIEnv = &mut guard;
+    let _ = env.exception_clear();
+    let run = (|| -> Result<String, String> {
+        let (class, context) = load_composer_class(env).ok_or("composer class not found")?;
+        let dir_s = env
+            .new_string(media_dir.to_string_lossy().as_ref())
+            .map_err(|e| e.to_string())?;
+        let out_s = env
+            .new_string(output.to_string_lossy().as_ref())
+            .map_err(|e| e.to_string())?;
+        let value = env
+            .call_static_method(
+                &class,
+                "composeSafe",
+                "(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;",
+                &[
+                    jni::objects::JValue::Object(&context),
+                    jni::objects::JValue::Object(&dir_s),
+                    jni::objects::JValue::Object(&out_s),
+                ],
+            )
+            .map_err(|e| {
+                let _ = env.exception_clear();
+                format!("composer call failed: {e:?}")
+            })?;
+        let obj = value.l().map_err(|e| e.to_string())?;
+        let jstring = unsafe { jni::objects::JString::from_raw(obj.as_raw()) };
+        let java_str = env.get_string(&jstring).map_err(|e| e.to_string())?;
+        let text = java_str
+            .to_str()
+            .map(|s| s.to_string())
+            .map_err(|_| "bad composer result".to_string())?;
+        match text.strip_prefix("ERROR: ") {
+            Some(msg) => Err(msg.to_string()),
+            None => Ok(text),
+        }
+    })();
+    if run.is_err() {
+        let _ = env.exception_clear();
+    }
+    run
+}
+
+#[cfg(not(target_os = "android"))]
+fn android_compose_video(
+    _media_dir: &std::path::Path,
+    _output: &std::path::Path,
+) -> Result<String, String> {
+    Err("Video compile runs in the Android app".into())
 }
 
 /// Copies text to the system clipboard. Android uses the app's

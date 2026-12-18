@@ -29,6 +29,9 @@ crate-type = ["cdylib", "rlib"]
 [package.metadata.android]
 package = "com.ideabox.app"
 build_targets = ["aarch64-linux-android"]
+# Java sources compiled by cargo-apk2 into the APK (VideoComposer uses
+# android.media MediaCodec/MediaMuxer for on-device video composition).
+java_sources = "java"
 
 [package.metadata.android.application]
 label = "IdeaBox"
