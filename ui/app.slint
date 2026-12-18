@@ -32,6 +32,7 @@ import {
     NavigationBar,
     NavigationRail,
     Snackbar,
+    LoadingStar,
 } from "components.slint";
 
 // One generated tone package as shown in the results list.
@@ -67,6 +68,13 @@ export struct ProjectRow {
 export struct SuggestionRow {
     topic: string,
     prompt: string,
+}
+
+// Two idea cards side by side for the wide two-column grid.
+export struct IdeaPair {
+    left: IdeaRow,
+    right: IdeaRow,
+    has-right: bool,
 }
 
 // One generated shot: its thumbnail and the short type/motion label.
@@ -472,7 +480,6 @@ component VideoCard inherits Rectangle {
     in property <bool> selected: false;
     callback clicked();
 
-    width: 100%;
     horizontal-stretch: 1;
     border-radius: 16px;
     background: root.selected ? Theme.secondary-container : Theme.surface-low;
@@ -553,10 +560,74 @@ component VideoCard inherits Rectangle {
     }
 }
 
+// Idea cards, one per row on phones and two per row on wide screens.
+component IdeaGrid inherits VerticalLayout {
+    in property <[IdeaRow]> ideas;
+    in property <[IdeaPair]> pairs;
+    in property <int> selected: 0;
+    in property <bool> wide: false;
+    callback picked(int);
+
+    spacing: 12px;
+
+    if !root.wide || root.pairs.length == 0: VerticalLayout {
+        spacing: 12px;
+
+        for idea[idx] in root.ideas: VideoCard {
+            horizontal-stretch: 1;
+            thumb: idea.thumbnail;
+            kind: idea.angle;
+            title: idea.title;
+            reason: idea.reason;
+            meta: idea.reference;
+            selected: root.selected == idx;
+            clicked => {
+                root.picked(idx);
+            }
+        }
+    }
+
+    if root.wide && root.pairs.length > 0: VerticalLayout {
+        spacing: 16px;
+
+        for pair[row] in root.pairs: HorizontalLayout {
+            spacing: 16px;
+
+            VideoCard {
+                horizontal-stretch: 1;
+                thumb: pair.left.thumbnail;
+                kind: pair.left.angle;
+                title: pair.left.title;
+                reason: pair.left.reason;
+                meta: pair.left.reference;
+                selected: root.selected == row * 2;
+                clicked => {
+                    root.picked(row * 2);
+                }
+            }
+
+            if pair.has-right: VideoCard {
+                horizontal-stretch: 1;
+                thumb: pair.right.thumbnail;
+                kind: pair.right.angle;
+                title: pair.right.title;
+                reason: pair.right.reason;
+                meta: pair.right.reference;
+                selected: root.selected == row * 2 + 1;
+                clicked => {
+                    root.picked(row * 2 + 1);
+                }
+            }
+        }
+    }
+}
+
 component AnglesContent inherits VerticalLayout {
     in property <string> topic;
     in-out property <int> angle-sel: 0;
     in property <bool> loading: false;
+    in property <bool> wide: false;
+    in property <[IdeaPair]> pairs;
     in property <bool> nudge-busy: false;
     in property <[IdeaRow]> ideas;
     in-out property <string> nudge-text: "";
@@ -591,6 +662,14 @@ component AnglesContent inherits VerticalLayout {
         padding-top: 40px;
         padding-bottom: 40px;
 
+        HorizontalLayout {
+            alignment: center;
+
+            LoadingStar {
+                star-size: 44px;
+            }
+        }
+
         Text {
             text: "Thinking up ideas…";
             font-family: "Roboto Flex Expanded";
@@ -608,16 +687,12 @@ component AnglesContent inherits VerticalLayout {
         }
     }
 
-    for idea[idx] in root.ideas: VideoCard {
-        horizontal-stretch: 1;
-        width: 100%;
-        thumb: idea.thumbnail;
-        kind: idea.angle;
-        title: idea.title;
-        reason: idea.reason;
-        meta: idea.reference;
-        selected: root.angle-sel == idx;
-        clicked => {
+    IdeaGrid {
+        ideas: root.ideas;
+        pairs: root.pairs;
+        selected: root.angle-sel;
+        wide: root.wide;
+        picked(idx) => {
             root.angle-sel = idx;
         }
     }
@@ -776,6 +851,14 @@ component PlanContent inherits VerticalLayout {
         spacing: 8px;
         padding-top: 40px;
         padding-bottom: 40px;
+
+        HorizontalLayout {
+            alignment: center;
+
+            LoadingStar {
+                star-size: 40px;
+            }
+        }
 
         Text {
             text: "Writing your plan…";
@@ -1083,7 +1166,26 @@ component PlanContent inherits VerticalLayout {
                 }
             }
 
-            if root.narration-status != "": Text {
+            if root.narration-busy: HorizontalLayout {
+                spacing: 12px;
+
+                LoadingStar {
+                    star-size: 24px;
+                    width: 40px;
+                    height: 40px;
+                }
+
+                Text {
+                    horizontal-stretch: 1;
+                    text: root.narration-status;
+                    font-size: 12px;
+                    color: Theme.on-surface-variant;
+                    wrap: word-wrap;
+                    vertical-alignment: center;
+                }
+            }
+
+            if !root.narration-busy && root.narration-status != "": Text {
                 text: root.narration-status;
                 font-size: 12px;
                 color: Theme.on-surface-variant;
@@ -1233,7 +1335,26 @@ component PlanContent inherits VerticalLayout {
                 }
             }
 
-            if root.video-status != "": Text {
+            if root.video-busy: HorizontalLayout {
+                spacing: 12px;
+
+                LoadingStar {
+                    star-size: 24px;
+                    width: 40px;
+                    height: 40px;
+                }
+
+                Text {
+                    horizontal-stretch: 1;
+                    text: root.video-status;
+                    font-size: 12px;
+                    color: Theme.on-surface-variant;
+                    wrap: word-wrap;
+                    vertical-alignment: center;
+                }
+            }
+
+            if !root.video-busy && root.video-status != "": Text {
                 text: root.video-status;
                 font-size: 12px;
                 color: Theme.on-surface-variant;
@@ -1667,6 +1788,7 @@ export component AppWindow inherits Window {
     in-out property <int> angle-sel: 0;
     in-out property <bool> nudge-busy: false;
     in-out property <[IdeaRow]> ideas: [];
+    in-out property <[IdeaPair]> idea-pairs;
 
     // Make-plan screen + Library board (set from Rust).
     in-out property <bool> show-plan: false;
@@ -2399,8 +2521,10 @@ export component AppWindow inherits Window {
                             topic: root.topic-text;
                             angle-sel <=> root.angle-sel;
                             loading: root.angles-loading;
+                            wide: true;
                             nudge-busy: root.nudge-busy;
                             ideas: root.ideas;
+                            pairs: root.idea-pairs;
                             apply-nudge(n) => {
                                 root.nudge-busy = true;
                                 root.apply-nudge(n);

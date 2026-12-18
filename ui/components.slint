@@ -1379,6 +1379,58 @@ export component NavigationRail inherits Rectangle {
     }
 }
 
+// MD3 Expressive-style loading: a morphing-feel four-point star that
+// rotates and pulses, with two smaller stars circling it. Driven by a
+// 50 ms timer so it animates without an event-loop dependency.
+export component LoadingStar inherits Rectangle {
+
+    in property <length> star-size: 44px;
+
+    width: 72px;
+    height: 72px;
+    background: transparent;
+
+    property <int> phase: 0;
+
+    Timer {
+        interval: 50ms;
+        running: true;
+        triggered => {
+            root.phase = Math.mod(root.phase + 1, 360);
+        }
+    }
+
+    Image {
+        x: (parent.width - root.star-size - 14px * Math.sin(root.phase * 0.20944 * 1deg)) / 2;
+        y: (parent.height - root.star-size - 14px * Math.cos(root.phase * 0.29671 * 1deg)) / 2;
+        width: root.star-size + 14px * Math.sin(root.phase * 0.20944 * 1deg);
+        height: self.width;
+        source: Icons.spark;
+        colorize: Theme.primary;
+        transform-rotation: Math.mod(root.phase * 3, 360) * 1deg;
+    }
+
+    Image {
+        x: parent.width / 2 + 26px * Math.cos(root.phase * 0.17453 * 1deg) - 6px;
+        y: parent.height / 2 + 26px * Math.sin(root.phase * 0.17453 * 1deg) - 6px;
+        width: 12px;
+        height: 12px;
+        source: Icons.spark;
+        colorize: Theme.on-surface-variant;
+        transform-rotation: Math.mod(root.phase * -5, 360) * 1deg;
+    }
+
+    Image {
+        x: parent.width / 2 + 26px * Math.cos((root.phase * 0.17453 + 3.14159) * 1deg) - 5px;
+        y: parent.height / 2 + 26px * Math.sin((root.phase * 0.17453 + 3.14159) * 1deg) - 5px;
+        width: 10px;
+        height: 10px;
+        source: Icons.spark;
+        colorize: Theme.primary;
+        transform-rotation: Math.mod(root.phase * 4 + 90, 360) * 1deg;
+    }
+}
+
 // Inverse snackbar (48dp).
 export component Snackbar inherits Rectangle {
     in property <string> text;

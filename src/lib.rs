@@ -332,6 +332,18 @@ fn fetch_thumbnail(url: &str) -> Option<(u32, u32, Vec<u8>)> {
     Some((img.width(), img.height(), img.into_raw()))
 }
 
+/// Groups idea cards into pairs for the wide two-column grid.
+fn build_idea_pairs(ideas: &[IdeaRow]) -> Vec<IdeaPair> {
+    ideas
+        .chunks(2)
+        .map(|chunk| IdeaPair {
+            left: chunk[0].clone(),
+            right: chunk.get(1).cloned().unwrap_or_else(|| chunk[0].clone()),
+            has_right: chunk.len() > 1,
+        })
+        .collect()
+}
+
 fn build_idea_rows(angles: &[RemoteAngle], thumbs: &[Option<(u32, u32, Vec<u8>)>]) -> Vec<IdeaRow> {
     angles
         .iter()
@@ -675,7 +687,9 @@ fn setup_window() -> AppWindow {
                     ui.set_angles_loading(false);
                     ui.set_angle_sel(0);
                     let rows = build_idea_rows(&angles, &thumbs);
+                    let pairs = build_idea_pairs(&rows);
                     ui.set_ideas(ModelRc::new(VecModel::from(rows)));
+                    ui.set_idea_pairs(ModelRc::new(VecModel::from(pairs)));
                 });
             }
             Err(msg) => {
@@ -735,7 +749,9 @@ fn setup_window() -> AppWindow {
                     return;
                 };
                 let rows = build_idea_rows(&updated, &thumbs);
+                let pairs = build_idea_pairs(&rows);
                 ui.set_ideas(ModelRc::new(VecModel::from(rows)));
+                ui.set_idea_pairs(ModelRc::new(VecModel::from(pairs)));
                 ui.set_nudge_busy(false);
             });
         });
