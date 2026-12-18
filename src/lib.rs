@@ -544,8 +544,49 @@ fn apply_set(ui: &AppWindow, package: &Package) {
 }
 
 /// Creates the main window and wires the host callbacks.
+const SCALE_STEPS: [i32; 4] = [80, 100, 125, 150];
+
+fn scale_pref_path() -> std::path::PathBuf {
+    let base = dirs::data_dir().unwrap_or_else(|| std::path::PathBuf::from("."));
+    base.join("ideabox").join("ui-scale.txt")
+}
+
+fn load_scale_percent() -> i32 {
+    std::fs::read_to_string(scale_pref_path())
+        .ok()
+        .and_then(|text| text.trim().parse::<i32>().ok())
+        .filter(|v| SCALE_STEPS.contains(v))
+        .unwrap_or(100)
+}
+
+fn save_scale_percent(v: i32) {
+    let path = scale_pref_path();
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let _ = std::fs::write(&path, v.to_string());
+}
+
 fn setup_window() -> AppWindow {
     let ui = AppWindow::new().expect("failed to create the main window");
+    ui.set_desktop_build(cfg!(not(target_os = "android")));
+    ui.set_ui_scale_percent(load_scale_percent());
+    let weak_scale = ui.as_weak();
+    ui.on_cycle_scale(move || {
+        let Some(ui) = weak_scale.upgrade() else {
+            return;
+        };
+        let current = ui.get_ui_scale_percent();
+        let next = SCALE_STEPS
+            .iter()
+            .find(|&&v| v > current)
+            .copied()
+            .unwrap_or(SCALE_STEPS[0]);
+        ui.set_ui_scale_percent(next);
+        save_scale_percent(next);
+        ui.set_snackbar_text(format!("Display scale {next}% — restart IdeaBox to apply").into());
+        ui.set_snackbar_visible(true);
+    });
 
     let generation = Arc::new(AtomicU32::new(0));
     let sets_state: Arc<std::sync::Mutex<Vec<Package>>> =
@@ -1589,6 +1630,19 @@ fn setup_window() -> AppWindow {
 
 /// Desktop entry point used by `src/main.rs`.
 pub fn run_desktop() {
+    // The winit backend reads SLINT_SCALE_FACTOR once at startup; apply the
+    // persisted display-scale preference before the first window is created.
+    // (An explicit environment value always wins.)
+    if std::env::var_os("SLINT_SCALE_FACTOR").is_none() {
+        let percent = load_scale_percent();
+        if percent != 100 {
+            // SAFETY: called on the main thread before any other thread or
+            // the Slint backend exists, so no concurrent env access races.
+            unsafe {
+                std::env::set_var("SLINT_SCALE_FACTOR", (percent as f32 / 100.0).to_string());
+            }
+        }
+    }
     let ui = setup_window();
     {
         use slint::ComponentHandle;

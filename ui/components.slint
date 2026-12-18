@@ -1291,9 +1291,11 @@ export component NavigationBar inherits Rectangle {
 // Medium/expanded navigation rail (80dp) with FAB.
 export component NavigationRail inherits Rectangle {
     in-out property <int> selected: 0;
+    in property <bool> show-scale: false;
+    in property <string> scale-label: "100%";
     callback destination-selected(int);
-    callback new-idea();
     callback theme-clicked();
+    callback scale-clicked();
 
     width: 80px;
     background: Theme.surface-container;
@@ -1304,31 +1306,6 @@ export component NavigationRail inherits Rectangle {
         alignment: start;
         padding-top: 12px;
         spacing: 12px;
-
-        HorizontalLayout {
-            alignment: center;
-            vertical-stretch: 0;
-
-            Rectangle {
-                width: 56px;
-                height: 56px;
-                border-radius: 16px;
-                background: Theme.primary-container;
-
-                IconGlyph {
-                    x: 16px;
-                    y: 16px;
-                    source: Icons.add;
-                    tint: Theme.on-primary-container;
-                }
-
-                TouchArea {
-                    clicked => {
-                        root.new-idea();
-                    }
-                }
-            }
-        }
 
         NavDestination {
             icon: Icons.spark;
@@ -1354,6 +1331,33 @@ export component NavigationRail inherits Rectangle {
         Rectangle {
             vertical-stretch: 1;
             background: transparent;
+        }
+
+        if root.show-scale: HorizontalLayout {
+            alignment: center;
+            vertical-stretch: 0;
+
+            Rectangle {
+                width: 56px;
+                height: 32px;
+                border-radius: 16px;
+                background: Theme.secondary-container;
+
+                Text {
+                    text: root.scale-label;
+                    font-size: 11px;
+                    font-weight: 600;
+                    color: Theme.on-secondary-container;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+
+                TouchArea {
+                    clicked => {
+                        root.scale-clicked();
+                    }
+                }
+            }
         }
 
         HorizontalLayout {

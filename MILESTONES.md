@@ -514,3 +514,8 @@ Following "IdeaBox video studio agent prompt.md". Host verification tooling: sta
 ## 2026-12-19 — M8.8: Responsive wide layouts (no more full-bleed results)
 
 - At desktop widths the Five Ideas cards stretched to the full pane (~1450px wide with ~800px-tall thumbnails, one per screen). The wide angles and wide plan branches now use a centered max-width column (680px / 760px, same pattern as wide Library), and VideoCard thumbnails are capped at 320px tall. Verified with offscreen renders at 1920x1080: two idea cards now fit in the first screenful with text visible.
+
+## 2026-12-19 — M8.9: Rail cleanup + desktop display scaling
+
+- Removed the plus (new-idea) tile from the navigation rail; Create/Library destinations now sit at the top of the rail.
+- Desktop builds get a display-scale pill at the foot of the rail (80% / 100% / 125% / 150%, tap to cycle). The choice persists to `ui-scale.txt` beside the projects store and is applied at startup through the winit backend's `SLINT_SCALE_FACTOR` (Slint exposes no runtime setter; an explicit environment value wins). The snackbar says a restart is needed to apply. The control is gated by a `desktop-build` flag set from `cfg(not(target_os = "android"))`, so Android never shows it. Verified in an offscreen render at 1440x900: rail shows the scale pill and no plus tile. Penpot desktop/tablet mock rails had their "+" glyphs removed to match.

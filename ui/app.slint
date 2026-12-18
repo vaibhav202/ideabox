@@ -1691,6 +1691,8 @@ export component AppWindow inherits Window {
     in-out property <bool> video-ready: false;
     in-out property <int> img-orientation: 0;
     in-out property <int> tts-voice: 0;
+    in-out property <bool> desktop-build: false;
+    in-out property <int> ui-scale-percent: 100;
     in-out property <[ProjectRow]> board;
     in-out property <bool> board-empty: true;
     in-out property <bool> library-editing: false;
@@ -1721,6 +1723,7 @@ export component AppWindow inherits Window {
     callback outline-all();
     callback narrate-video();
     callback compile-video();
+    callback cycle-scale();
     callback style-edited(int);
     callback format-edited(int);
     callback narration-edited(int, string);
@@ -1829,6 +1832,8 @@ export component AppWindow inherits Window {
 
         if root.width >= 600px: NavigationRail {
             selected <=> root.destination;
+            show-scale: root.desktop-build;
+            scale-label: root.ui-scale-percent + "%";
             destination-selected(d) => {
                 root.destination = d;
                 root.show-plan = false;
@@ -1836,16 +1841,11 @@ export component AppWindow inherits Window {
                 root.show-angles = false;
                 root.show-results = false;
             }
-            new-idea => {
-                root.topic-text = "";
-                root.show-results = false;
-                root.show-angles = false;
-                root.show-plan = false;
-                root.plan-from-library = false;
-                root.destination = 0;
-            }
             theme-clicked => {
                 root.cycle-theme();
+            }
+            scale-clicked => {
+                root.cycle-scale();
             }
         }
 
