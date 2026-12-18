@@ -105,9 +105,15 @@ function modelChain(env) {
     .filter(Boolean);
 }
 
-// One Groq chat call with strict JSON schema. Returns { data, model } or
-// { errorResponse } shaped like the /generate error contract.
-async function groqChat(env, { system, user, schemaName, schema, maxTokens }) {
+// One Groq chat call. Uses a strict JSON schema by default; `jsonMode`
+// asks for plain JSON instead (for long structured outputs where strict
+// validation fails intermittently — the caller sanitizes the shape).
+// Returns { parsed, model } or { errorResponse } shaped like the error
+// contract.
+async function groqChat(
+  env,
+  { system, user, schemaName, schema, maxTokens, jsonMode, temperature = 0.8 }
+) {
   let lastStatus = 0;
   let lastDetail = "";
   let model = "";
@@ -120,12 +126,14 @@ async function groqChat(env, { system, user, schemaName, schema, maxTokens }) {
       },
       body: JSON.stringify({
         model: candidate,
-        temperature: 0.8,
+        temperature,
         max_tokens: maxTokens,
-        response_format: {
-          type: "json_schema",
-          json_schema: { name: schemaName, strict: true, schema },
-        },
+        response_format: jsonMode
+          ? { type: "json_object" }
+          : {
+              type: "json_schema",
+              json_schema: { name: schemaName, strict: true, schema },
+            },
         messages: [
           { role: "system", content: system },
           { role: "user", content: user },
@@ -506,7 +514,8 @@ Each shot is an object with:
   - "prompt": 40 to 70 words as one natural sentence. Start with the concrete subject, action or object named in the words being spoken at that point of the narration, then the setting, the light and the framing. Depict what is said, not something merely pleasant.
   - "shotType": one of "wide", "medium", "detail", "insert", "graphic".
   - "motion": one of "zoom-in", "zoom-out", "pan-left", "pan-right".
-Shot rules: vary the shot type between consecutive shots (never two wides in a row). Favor hands, objects, places, backs of heads and silhouettes; keep close-up faces rare. Repeat the motif, setting and palette words from visualLanguage in every prompt so the shots feel like one film. The image style is appended by the server, so never mention style, camera brands, text or what should not appear.`;
+Shot rules: vary the shot type between consecutive shots (never two wides in a row). Favor hands, objects, places, backs of heads and silhouettes; keep close-up faces rare. Repeat the motif, setting and palette words from visualLanguage in every prompt so the shots feel like one film. The image style is appended by the server, so never mention style, camera brands, text or what should not appear.
+The exact JSON shape: {"visualLanguage": "string", "scenes": [{"narration": "string", "shots": [{"prompt": "string", "shotType": "wide" | "medium" | "detail" | "insert" | "graphic", "motion": "zoom-in" | "zoom-out" | "pan-left" | "pan-right"}]}]}`;
 
 const SCENES_SCHEMA = {
   type: "object",
@@ -571,12 +580,19 @@ async function handleScenes(env, body) {
     user: `Topic: ${topic}\nChosen title: ${title}\nOpening hook: ${hook}\nOutline beats:\n${outline.map((s, i) => `${i + 1}. ${s}`).join("\n")}\nTarget format: ${target === "teaser" ? "20-30 second vertical teaser (Shorts style), 4-6 scenes, 10-16 words of narration per scene" : "full-length explainer, 5-8 scenes, 18-32 words of narration per scene"}\nVisual style: ${style}\nWrite the shot script now.`,
     schemaName: "shot_script",
     schema: SCENES_SCHEMA,
-    maxTokens: 3400,
+    // The shot list is long: too small a budget truncates the JSON and Groq
+    // reports json_validate_failed with an empty generation.
+    maxTokens: 6000,
+    // Long nested output also fails strict-schema validation intermittently,
+    // so ask for plain JSON and validate/sanitize the shape below instead.
+    jsonMode: true,
+    // Lower temperature keeps the long JSON output well-formed.
+    temperature: 0.5,
   };
-  // Strict-schema generation occasionally fails validation outright;
-  // one retry clears most of those.
   let result = await groqChat(env, sceneRequest);
-  if (result.errorResponse) result = await groqChat(env, sceneRequest);
+  for (let attempt = 0; attempt < 2 && result.errorResponse; attempt++) {
+    result = await groqChat(env, sceneRequest);
+  }
   const { parsed, model, errorResponse } = result;
   if (errorResponse) return errorResponse;
 

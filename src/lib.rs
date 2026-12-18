@@ -2340,13 +2340,31 @@ fn fetch_scenes(project: &Project) -> Result<Vec<RemoteScene>, String> {
         "style": project_style(project),
         "target": project_target(project),
     });
-    let resp = ureq::post(&format!("{base}/scenes"))
+    let resp = match ureq::post(&format!("{base}/scenes"))
         .timeout(std::time::Duration::from_secs(45))
         .send_json(body)
-        .map_err(|e| match &e {
-            ureq::Error::Status(..) => "Generator hiccup — could not write shots".to_string(),
-            _ => "No connection — could not write shots".to_string(),
-        })?;
+    {
+        Ok(resp) => resp,
+        Err(ureq::Error::Status(_, response)) => {
+            // Surface why, not just that it failed: the Worker's error
+            // code (rate_limited, upstream, …) picks the message.
+            let code = response
+                .into_json::<serde_json::Value>()
+                .ok()
+                .and_then(|v| v.get("error").and_then(|e| e.as_str()).map(String::from))
+                .unwrap_or_default();
+            return Err(match code.as_str() {
+                "rate_limited" => {
+                    "Too many tries in a minute — wait a moment and try again".to_string()
+                }
+                "upstream" => {
+                    "The AI model is busy or out of quota — try again shortly".to_string()
+                }
+                _ => "Generator hiccup — could not write shots".to_string(),
+            });
+        }
+        Err(_) => return Err("No connection — could not write shots".to_string()),
+    };
     let remote: RemoteScenes = resp
         .into_json()
         .map_err(|_| "Generator hiccup — could not write shots".to_string())?;

@@ -18,7 +18,7 @@ compatibility_date = "2024-11-01"
 # gpt-oss-120b / qwen3.8-27b. Can also be set as a dashboard variable
 # or `wrangler secret put GROQ_MODEL` without redeploying.
 [vars]
-GROQ_MODEL = "openai/gpt-oss-20b"
+GROQ_MODEL = "openai/gpt-oss-20b,openai/gpt-oss-120b"
 
 # Workers AI (free daily allocation on this account, no API key): FLUX
 # schnell illustrations + Deepgram Aura speech for the media endpoints.
