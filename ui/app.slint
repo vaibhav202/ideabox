@@ -282,6 +282,7 @@ component CreateForm inherits VerticalLayout {
         font-size: 28px;
         font-weight: 600;
         color: Theme.on-surface;
+        wrap: word-wrap;
     }
 
     Text {
@@ -2201,11 +2202,7 @@ export component AppWindow inherits Window {
 
             // Expanded Create workspace (rail + panes)
             if root.width >= 600px && root.destination == 0: HorizontalLayout {
-                opacity: 0;
-                animate opacity { duration: 240ms; easing: ease-out; }
-                init => {
-                    self.opacity = 1;
-                }
+                vertical-stretch: 1;
 
                 padding: 24px;
                 spacing: 24px;
@@ -2214,8 +2211,10 @@ export component AppWindow inherits Window {
                     width: 360px;
                     background: Theme.surface-low;
 
-                    ScrollView {
-                        VerticalLayout {
+                    VerticalLayout {
+                        ScrollView {
+                            content-width: self.width;
+                            VerticalLayout {
                             alignment: start;
                             padding: 24px;
                             spacing: 16px;
@@ -2257,6 +2256,7 @@ export component AppWindow inherits Window {
                                 generate-requested => {
                                     root.start-search();
                                 }
+                            }
                             }
                         }
                     }
@@ -2482,11 +2482,7 @@ export component AppWindow inherits Window {
 
             // Expanded Library
             if root.width >= 600px && root.destination == 1: ScrollView {
-                opacity: 0;
-                animate opacity { duration: 240ms; easing: ease-out; }
-                init => {
-                    self.opacity = 1;
-                }
+                vertical-stretch: 1;
 
                 HorizontalLayout {
                     padding-top: 24px;
@@ -2535,11 +2531,7 @@ export component AppWindow inherits Window {
 
             // Expanded History
             if root.width >= 600px && root.destination == 2: ScrollView {
-                opacity: 0;
-                animate opacity { duration: 240ms; easing: ease-out; }
-                init => {
-                    self.opacity = 1;
-                }
+                vertical-stretch: 1;
 
                 HorizontalLayout {
                     padding-top: 24px;
