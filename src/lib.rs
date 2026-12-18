@@ -751,7 +751,6 @@ fn setup_window() -> AppWindow {
                 hashtags,
                 orientation: "landscape".into(),
                 voice: "female".into(),
-                image_source: "photo".into(),
                 updated_at: now_millis(),
             };
             {
@@ -1130,7 +1129,7 @@ fn setup_window() -> AppWindow {
             let mut image_done = 0usize;
             let orientation = project_orientation(&project);
             let voice = project_voice(&project);
-            let image_source = project_image_source(&project);
+            let seed = plan_seed(&project.id);
             for (i, sc) in scenes.iter().enumerate() {
                 let status = format!("Creating scene {} of {total}: voice + illustration…", i + 1);
                 report(status, data.clone(), true);
@@ -1154,8 +1153,7 @@ fn setup_window() -> AppWindow {
                     "/image",
                     serde_json::json!({
                         "prompt": sc.image_prompt,
-                        "query": sc.search_query,
-                        "source": image_source,
+                        "seed": seed,
                         "size": if orientation == "portrait" {
                             "1024x1536"
                         } else {
@@ -1324,18 +1322,6 @@ fn setup_window() -> AppWindow {
             };
         });
     });
-    let projects_source = projects_state.clone();
-    let current_source = current_state.clone();
-    ui.on_image_source_edited(move |v| {
-        mutate_current(&projects_source, &current_source, |p| {
-            p.image_source = if v == 1 {
-                "illustration".into()
-            } else {
-                "photo".into()
-            };
-        });
-    });
-
     // Open/share the exported MP4 (Movies/IdeaBox/ideabox-<plan id>.mp4).
     let weak_ov = ui.as_weak();
     let current_ov = current_state.clone();
@@ -1530,13 +1516,11 @@ struct Project {
     orientation: String,
     #[serde(default)]
     voice: String,
-    #[serde(default)]
-    image_source: String,
     updated_at: i64,
 }
 
-/// Normalized narrated-explainer options: landscape, female voice, and
-/// real photos are the defaults (including for pre-options stores).
+/// Normalized narrated-explainer options: landscape and female voice
+/// are the defaults (including for pre-options stores).
 fn project_orientation(p: &Project) -> &'static str {
     if p.orientation == "portrait" {
         "portrait"
@@ -1549,12 +1533,15 @@ fn project_voice(p: &Project) -> &'static str {
     if p.voice == "male" { "male" } else { "female" }
 }
 
-fn project_image_source(p: &Project) -> &'static str {
-    if p.image_source == "illustration" {
-        "illustration"
-    } else {
-        "photo"
+/// Stable per-plan seed so every frame of one video is generated with
+/// the same seed (helps subject consistency on seed-aware providers).
+fn plan_seed(plan_id: &str) -> u32 {
+    let mut hash: u32 = 0x811c9dc5;
+    for b in plan_id.bytes() {
+        hash ^= b as u32;
+        hash = hash.wrapping_mul(0x01000193);
     }
+    hash
 }
 
 static STORE_PATH: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
@@ -1791,11 +1778,6 @@ fn apply_plan(ui: &AppWindow, project: &Project) {
     } else {
         0
     });
-    ui.set_image_source(if project_image_source(project) == "illustration" {
-        1
-    } else {
-        0
-    });
     ui.set_plan_id(project.id.clone().into());
     ui.set_plan_topic(project.topic.clone().into());
     ui.set_plan_kind(kind_label(&project.angle_kind).into());
@@ -1929,8 +1911,6 @@ struct RemoteScene {
     caption: String,
     #[serde(default, rename = "imagePrompt")]
     image_prompt: String,
-    #[serde(default, rename = "searchQuery")]
-    search_query: String,
 }
 
 #[derive(Default, serde::Deserialize)]

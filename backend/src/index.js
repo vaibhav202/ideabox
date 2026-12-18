@@ -11,15 +11,15 @@
 // POST /plan    { topic, type, angle, mood, title, angleKind?, sourceTitle? }
 //   -> { hook, outline: string[], description, hashtags, source, model }
 // POST /scenes  { topic, title, hook, outline: string[], orientation? }
-//   -> { scenes: [{ narration, caption, imagePrompt, searchQuery }],
+//   -> { scenes: [{ narration, caption, imagePrompt }], visualBible,
 //        source, model }
-//        Scene-by-scene script for a narrated explainer. imagePrompt is
-//        already style-locked server-side (flat vector, no text in image);
-//        searchQuery drives real-photo lookup in /image.
+//        Scene-by-scene script for a narrated explainer. visualBible pins
+//        one consistent subject/wardrobe/setting for the whole video, and
+//        every imagePrompt is already completed server-side with it plus
+//        a photorealistic style suffix (no text in image).
 // POST /tts     { text, voice?: "male"|"female"|named } -> audio/mpeg bytes
-// POST /image   { prompt, size?, source?: "photo"|"illustration", query? }
-//        -> image bytes. Photo mode searches Openverse (free, no key)
-//        first and falls back to generated illustrations.
+// POST /image   { prompt, size?, seed? } -> image bytes. A shared per-video
+//        seed keeps generated frames consistent with each other.
 //        No key needed by default: Cloudflare Workers AI on this account
 //        (FLUX schnell images, Deepgram Aura speech), with Google
 //        Translate TTS / Pollinations as fallbacks. When the
@@ -464,34 +464,30 @@ async function handlePlan(env, body) {
 
 // --- Narrated explainer: scene script (/scenes) + media (/tts, /image) ----
 
-// Every illustration prompt gets this suffix server-side so frames share one
-// look regardless of what the script model writes: flat vector explainer
-// art in the app's violet family, and crucially no text baked into the
-// image (captions are composited later). The composition phrase follows
-// the orientation the user picked (Workers AI FLUX ignores width/height
-// inputs, so the wording carries the aspect).
-const IMAGE_STYLE_BASE =
-  " Flat vector explainer illustration, clean rounded shapes, deep violet and lavender palette with warm amber accents, soft shadows,";
-function imageStyleSuffix(orientation) {
+// Every generated frame prompt gets this suffix server-side so a whole
+// video shares one photorealistic look (the per-video "visual bible" from
+// /scenes carries the specific subject/wardrobe/setting; this locks the
+// medium: cinematic photoreal still, consistent across frames, no text).
+function photoSuffix(orientation) {
   const composition =
     orientation === "portrait" ? " vertical 9:16 composition," : " wide 16:9 composition,";
   return (
-    IMAGE_STYLE_BASE +
-    composition +
-    " no text, no letters, no words, no watermark, no people close-ups."
+    ` Photorealistic cinematic film still,${composition}` +
+    " natural skin and fabric texture, soft directional light, muted deep-violet and warm-amber color grade, shallow depth of field, shot on 35mm film, the same consistent subject, wardrobe and setting as the other frames of this video, no text, no letters, no watermark, no collage, no split screen."
   );
 }
 
-const SCENES_PROMPT = `You write the scene-by-scene script for a short narrated explainer video (NotebookLM-style: illustrations + voice-over, one illustration per scene). Given the topic, chosen title, opening hook, and outline beats, respond with ONLY a JSON object (no markdown fences, no commentary) with exactly one key:
+const SCENES_PROMPT = `You write the scene-by-scene script for a short narrated explainer video (voice-over + one generated photorealistic frame per scene). Given the topic, chosen title, opening hook, and outline beats, respond with ONLY a JSON object (no markdown fences, no commentary) with exactly two keys:
+- "visualBible": one sentence (at most 45 words) defining the consistent look for the WHOLE video: the recurring main subject described concretely (who or what it is, appearance, distinctive clothing or features), the main setting, time of day and lighting, and the dominant colors. Every frame must share this exact subject, wardrobe, and place, so the video feels like one continuous shoot.
 - "scenes": 5 to 8 scenes in publish order. Each scene is an object with:
   - "narration": the spoken voice-over for this scene, 18-32 words, written to be read aloud. The first scene must speak the hook (adapted, not copied word-for-word if clumsy aloud). Later scenes follow the outline beats in order; the last scene lands the payoff and a gentle call to action. Plain sentences, no markdown, no stage directions like "[music]".
   - "caption": short on-screen text for this scene, at most 8 words.
-  - "imagePrompt": one vivid prompt describing the single illustration for this scene (subject, setting, mood). Describe the picture only — the visual style is appended separately, so do not repeat style words.
-  - "searchQuery": 3-6 concrete keywords for finding a real photograph of this scene (nouns, people, places, objects — no style words, no abstract concepts like "mystery").`;
+  - "imagePrompt": one vivid prompt for this scene's photorealistic frame: what is happening in this moment, the framing and the action. Refer to the recurring subject with the SAME concrete description used in visualBible (same features, same clothing) in every scene where they appear. Describe the picture only — the photographic style suffix is appended separately, so do not repeat style words.`;
 
 const SCENES_SCHEMA = {
   type: "object",
   properties: {
+    visualBible: { type: "string" },
     scenes: {
       type: "array",
       minItems: 5,
@@ -502,14 +498,13 @@ const SCENES_SCHEMA = {
           narration: { type: "string" },
           caption: { type: "string" },
           imagePrompt: { type: "string" },
-          searchQuery: { type: "string" },
         },
-        required: ["narration", "caption", "imagePrompt", "searchQuery"],
+        required: ["narration", "caption", "imagePrompt"],
         additionalProperties: false,
       },
     },
   },
-  required: ["scenes"],
+  required: ["visualBible", "scenes"],
   additionalProperties: false,
 };
 
@@ -526,44 +521,47 @@ async function handleScenes(env, body) {
   if (!env.GROQ_API_KEY) return json({ error: "server_misconfigured" }, 503);
 
   const cacheKey =
-    `scenes:v2:${orientation}:${title.toLowerCase()}:${outline.join("|").toLowerCase().slice(0, 200)}`;
+    `scenes:v3:${orientation}:${title.toLowerCase()}:${outline.join("|").toLowerCase().slice(0, 200)}`;
   if (env.CACHE) {
     const hit = await env.CACHE.get(cacheKey, { type: "json" });
     if (hit) return json({ ...hit, source: "cache" });
   }
 
-  const { parsed, model, errorResponse } = await groqChat(env, {
+  const sceneRequest = {
     system: SCENES_PROMPT,
     user: `Topic: ${topic}\nChosen title: ${title}\nOpening hook: ${hook}\nOutline beats:\n${outline.map((s, i) => `${i + 1}. ${s}`).join("\n")}\nWrite the scene script now.`,
     schemaName: "scene_script",
     schema: SCENES_SCHEMA,
     maxTokens: 2000,
-  });
+  };
+  // Strict-schema generation occasionally fails validation outright;
+  // one retry clears most of those.
+  let result = await groqChat(env, sceneRequest);
+  if (result.errorResponse) result = await groqChat(env, sceneRequest);
+  const { parsed, model, errorResponse } = result;
   if (errorResponse) return errorResponse;
 
   const clean = (v, max) => String(v || "").trim().slice(0, max);
-  const suffix = imageStyleSuffix(orientation);
+  const visualBible =
+    clean(parsed.visualBible, 420) ||
+    `A photorealistic video about ${topic} with one consistent recurring subject, wardrobe, setting and lighting in every frame.`;
+  const suffix = photoSuffix(orientation);
   const scenes = (Array.isArray(parsed.scenes) ? parsed.scenes : [])
     .map((s) => {
       const narration = clean(s.narration, 800);
       const caption = clean(s.caption, 80);
       let imagePrompt = clean(s.imagePrompt, 500);
       if (!narration || !imagePrompt) return null;
-      if (!imagePrompt.includes("Flat vector explainer illustration")) {
-        imagePrompt += suffix;
+      if (!imagePrompt.includes("Photorealistic cinematic film still")) {
+        imagePrompt = `${imagePrompt} ${visualBible}${suffix}`;
       }
-      // Fall back to the first words of the illustration prompt when the
-      // model omits a usable photo query (e.g. older cached payloads).
-      const searchQuery =
-        clean(s.searchQuery, 80) ||
-        imagePrompt.replace(/flat vector explainer illustration.*/i, "").trim().slice(0, 80);
-      return { narration, caption, imagePrompt, searchQuery };
+      return { narration, caption, imagePrompt };
     })
     .filter(Boolean)
     .slice(0, 8);
   if (scenes.length < 3) return json({ error: "invalid_scenes" }, 502);
 
-  const payload = { scenes, model };
+  const payload = { scenes, visualBible, model };
   if (env.CACHE) {
     await env.CACHE.put(cacheKey, JSON.stringify(payload), {
       expirationTtl: 60 * 60 * 24 * 7,
@@ -654,11 +652,13 @@ async function handleTts(env, body) {
         gender === "female"
           ? await aiRunBytes(env, "@cf/deepgram/aura-2-en", {
               text,
-              speaker: "aura-2-thalia-en",
+              speaker: "thalia",
             })
           : await aiRunBytes(env, "@cf/deepgram/aura-1", { text });
       if (bytes?.length) return binaryResponse(bytes, "audio/mpeg");
-    } catch {}
+    } catch (e) {
+      console.log("aura failed:", gender, String(e?.message || e).slice(0, 300));
+    }
   }
 
   // Free path: Google Translate TTS, chunked. Single default voice (the
@@ -701,166 +701,13 @@ function base64ToBytes(b64) {
   return bytes;
 }
 
-async function fetchWithTimeout(url, timeoutMs, headers = {}) {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    return await fetch(url, { headers, signal: controller.signal });
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-// Real-photo mode: Openverse (free, no key) searches CC-licensed images
-// from Flickr/Wikimedia/etc. Picks the first large-enough JPEG/PNG whose
-// orientation matches the requested size; the app center-crops exact
-// aspect after download (PNG/JPEG only — the Rust `image` crate has no
-// WebP decoder compiled in). Returns a Response or null (caller falls
-// back to generated illustrations).
-// Wikimedia Commons search: no key needed, hotlinkable images via the
-// imageinfo API. Candidates use 1600px thumbnails (thumburl) rather than
-// originals: far smaller downloads, and Wikimedia thumbs have EXIF
-// orientation already applied (bare originals come back sideways when
-// the camera stored them rotated). Returns [{ url, width, height }] in
-// relevance order. Search intermittently answers a 200 "too busy" error
-// payload, so retry twice before giving up on the query.
-async function fetchCommonsCandidates(q) {
-  const api =
-    `https://commons.wikimedia.org/w/api.php?action=query&generator=search` +
-    `&gsrsearch=${encodeURIComponent(q + " filetype:bitmap")}` +
-    `&gsrnamespace=6&gsrlimit=20&prop=imageinfo&iiprop=url%7Csize%7Cmime&iiurlwidth=1600&format=json`;
-  for (let attempt = 0; attempt < 3; attempt++) {
-    try {
-      const resp = await fetchWithTimeout(api, 15_000, {
-        "User-Agent": "IdeaBox/1.0 (https://github.com/vaibhav202/ideabox; narrated-explainer photos)",
-      });
-      if (!resp.ok) throw new Error(`commons ${resp.status}`);
-      const data = await resp.json();
-      if (data.error) throw new Error(`commons: ${data.error.code || "error"}`);
-      const pages = Object.values(data.query?.pages || {}).sort(
-        (a, b) => (a.index || 0) - (b.index || 0)
-      );
-      return pages
-        .map((p) => p.imageinfo?.[0])
-        .filter(Boolean)
-        .filter(
-          (i) =>
-            (i.thumburl || i.url) &&
-            Number(i.thumbwidth || i.width) >= 600 &&
-            Number(i.thumbheight || i.height) >= 400 &&
-            (i.mime === "image/jpeg" || i.mime === "image/png")
-        )
-        .map((i) => ({
-          url: i.thumburl || i.url,
-          width: Number(i.thumbwidth || i.width),
-          height: Number(i.thumbheight || i.height),
-        }));
-    } catch {
-      if (attempt < 2) await new Promise((r) => setTimeout(r, 700));
-    }
-  }
-  return [];
-}
-
-async function fetchOpenversePhoto(query, size) {
-  // Openverse treats the query as a phrase: comma-separated keyword lists
-  // ("cast iron skillet, rusty pan, …") return zero results, so normalize
-  // commas to spaces and progressively shorten on empty results.
-  const words = String(query || "")
-    .replace(/[,\u2014|]+/g, " ")
-    .split(/\s+/)
-    .filter(Boolean)
-    .slice(0, 120);
-  if (!words.length) return null;
-  const wantPortrait = size === "1024x1536";
-  // Attempt order: full keyword list, then the first comma segment as its
-  // own phrase (the most distinctive noun phrase — "cast iron skillet"
-  // finds actual skillets where bare "cast iron" finds brackets), then
-  // progressively shorter prefixes.
-  const firstSegment = String(query || "")
-    .split(",")
-    .map((s) => s.trim())
-    .filter(Boolean)[0];
-  const attempts = [
-    words.join(" "),
-    firstSegment,
-    words.slice(0, 3).join(" "),
-    words.slice(0, 2).join(" "),
-  ].filter((q, i, arr) => q && arr.indexOf(q) === i);
-  let usable = [];
-  for (const q of attempts) {
-    // Primary: Wikimedia Commons (no key, generous limits, hotlinkable).
-    usable = await fetchCommonsCandidates(q);
-    if (usable.length) break;
-    // Secondary: Openverse. Its anonymous tier answers 429 from
-    // Cloudflare's shared egress IPs, so this is best-effort only.
-    const searchUrl =
-      `https://api.openverse.org/v1/images/?q=${encodeURIComponent(q)}` +
-      `&license_type=all&size=large&page_size=15`;
-    try {
-      const resp = await fetchWithTimeout(searchUrl, 15_000, {
-        "User-Agent": "IdeaBox/1.0 (narrated-explainer image search)",
-      });
-      if (!resp.ok) continue;
-      const data = await resp.json();
-      usable = (Array.isArray(data.results) ? data.results : []).filter((r) => {
-        const w = Number(r.width) || 0;
-        const h = Number(r.height) || 0;
-        return w >= 600 && h >= 400;
-      });
-      if (usable.length) break;
-    } catch {
-      continue;
-    }
-  }
-  if (!usable.length) return null;
-  usable = usable.filter((r) => {
-    const url = String(r.url || "");
-    return url && !/\.(gif|webp|svg|avif)(\?.*)?$/i.test(url);
-  });
-  if (!usable.length) return null;
-  // Prefer sources already near the target aspect (less center-crop loss),
-  // then anything oriented the right way, then the rest.
-  const ratio = (r) => {
-    const w = Number(r.width) || 1;
-    const h = Number(r.height) || 1;
-    return wantPortrait ? h / w : w / h;
-  };
-  const results = [
-    ...usable.filter((r) => ratio(r) >= 1.3),
-    ...usable.filter((r) => ratio(r) >= 1.0 && ratio(r) < 1.3),
-    ...usable.filter((r) => ratio(r) < 1.0),
-  ];
-  for (const candidate of results.slice(0, 4)) {
-    try {
-      const img = await fetchWithTimeout(candidate.url, 20_000, {
-        "User-Agent": "IdeaBox/1.0 (narrated-explainer image search)",
-      });
-      if (!img.ok) continue;
-      const contentType = img.headers.get("Content-Type") || "";
-      if (contentType !== "image/jpeg" && contentType !== "image/png") continue;
-      return binaryResponse(await img.arrayBuffer(), contentType);
-    } catch {
-      continue;
-    }
-  }
-  return null;
-}
-
 async function handleImage(env, body) {
   let prompt = String(body.prompt || "").trim().slice(0, 1000);
   if (!prompt) return json({ error: "prompt_required" }, 400);
   const size = IMAGE_SIZES.includes(body.size) ? body.size : "1536x1024";
   const orientation = size === "1024x1536" ? "portrait" : "landscape";
-  if (!prompt.includes("Flat vector explainer illustration")) {
-    prompt += imageStyleSuffix(orientation);
-  }
-
-  // Photo mode first when the user picked real photos; AI generation is
-  // the fallback when search finds nothing usable.
-  if (body.source === "photo") {
-    const photo = await fetchOpenversePhoto(body.query || prompt, size);
-    if (photo) return photo;
+  if (!prompt.includes("Photorealistic cinematic film still")) {
+    prompt += photoSuffix(orientation);
   }
 
   // Preferred path when a key exists: OpenAI images.
@@ -874,6 +721,9 @@ async function handleImage(env, body) {
     try {
       // This model rejects width/height inputs (schema error 5006); the
       // prompt's "wide 16:9 composition" wording carries the aspect.
+      // Note: this model rejects seed/width/height inputs (schema 5006);
+      // consistency comes from the visual-bible prompt repetition, and
+      // the per-video seed only reaches the Pollinations fallback below.
       const bytes = await aiRunBytes(env, "@cf/black-forest-labs/flux-1-schnell", { prompt });
       if (bytes?.length) {
         const ct = bytes[0] === 0xff && bytes[1] === 0xd8 ? "image/jpeg" : "image/png";
@@ -884,13 +734,16 @@ async function handleImage(env, body) {
     }
   }
 
-  // Free path: Pollinations FLUX image generation (no key). The seed is a
-  // stable hash of the prompt so retries of the same scene look the same.
+  // Free path: Pollinations FLUX image generation (no key). Uses the
+  // caller's per-video seed when present (same seed across a video's
+  // frames helps consistency), else a stable hash of the prompt.
   // Note: Pollinations answers 402 for Cloudflare egress IPs, so this is a
   // last resort only.
   const [width, height] = size.split("x");
-  let seed = 0;
-  for (let i = 0; i < prompt.length; i++) seed = (seed * 31 + prompt.charCodeAt(i)) >>> 0;
+  let seed = Number.isFinite(body.seed) ? body.seed : 0;
+  if (!Number.isFinite(body.seed)) {
+    for (let i = 0; i < prompt.length; i++) seed = (seed * 31 + prompt.charCodeAt(i)) >>> 0;
+  }
   const url =
     `https://image.pollinations.ai/prompt/${encodeURIComponent(prompt)}` +
     `?width=${width}&height=${height}&model=flux&nologo=true&seed=${seed % 100000}`;

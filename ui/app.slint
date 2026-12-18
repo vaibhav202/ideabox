@@ -741,10 +741,8 @@ component PlanContent inherits VerticalLayout {
     callback share-requested();
     in-out property <int> img-orientation: 0;
     in-out property <int> tts-voice: 0;
-    in-out property <int> image-source: 0;
     callback orientation-edited(int);
     callback voice-edited(int);
-    callback image-source-edited(int);
 
     spacing: 12px;
 
@@ -978,21 +976,6 @@ component PlanContent inherits VerticalLayout {
 
             VerticalLayout {
                 spacing: 4px;
-
-                Text {
-                    text: "Images";
-                    font-size: 12px;
-                    font-weight: 600;
-                    color: Theme.on-surface-variant;
-                }
-
-                ChoiceRow {
-                    options: ["Photos", "Illustrations"];
-                    selected <=> root.image-source;
-                    changed(i) => {
-                        root.image-source-edited(i);
-                    }
-                }
 
                 Text {
                     text: "Orientation";
@@ -1549,7 +1532,6 @@ export component AppWindow inherits Window {
     in-out property <bool> video-ready: false;
     in-out property <int> img-orientation: 0;
     in-out property <int> tts-voice: 0;
-    in-out property <int> image-source: 0;
     in-out property <[ProjectRow]> board;
     in-out property <bool> board-empty: true;
     in-out property <bool> library-editing: false;
@@ -1584,7 +1566,6 @@ export component AppWindow inherits Window {
     callback share-video();
     callback orientation-edited(int);
     callback voice-edited(int);
-    callback image-source-edited(int);
     callback library-edit-toggled();
     callback toggle-select(string);
     callback select-all();
@@ -1834,7 +1815,6 @@ export component AppWindow inherits Window {
                         video-ready: root.video-ready;
                         img-orientation <=> root.img-orientation;
                         tts-voice <=> root.tts-voice;
-                        image-source <=> root.image-source;
                         all-done: root.outline-all-done;
                         title-edited(t) => {
                             root.plan-set-title(t);
@@ -1884,9 +1864,6 @@ export component AppWindow inherits Window {
                         }
                         voice-edited(i) => {
                             root.voice-edited(i);
-                        }
-                        image-source-edited(i) => {
-                            root.image-source-edited(i);
                         }
                     }
                 }
@@ -2119,7 +2096,6 @@ export component AppWindow inherits Window {
                         video-ready: root.video-ready;
                         img-orientation <=> root.img-orientation;
                         tts-voice <=> root.tts-voice;
-                        image-source <=> root.image-source;
                         all-done: root.outline-all-done;
                         title-edited(t) => {
                             root.plan-set-title(t);
@@ -2169,9 +2145,6 @@ export component AppWindow inherits Window {
                         }
                         voice-edited(i) => {
                             root.voice-edited(i);
-                        }
-                        image-source-edited(i) => {
-                            root.image-source-edited(i);
                         }
                     }
                 }
