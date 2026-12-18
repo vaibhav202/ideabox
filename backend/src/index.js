@@ -10,16 +10,17 @@
 //   -> { title, source, model }   (rewrites one title per instruction)
 // POST /plan    { topic, type, angle, mood, title, angleKind?, sourceTitle? }
 //   -> { hook, outline: string[], description, hashtags, source, model }
-// POST /scenes  { topic, title, hook, outline: string[], orientation? }
-//   -> { scenes: [{ narration, caption, imagePrompt }], visualBible,
-//        source, model }
-//        Scene-by-scene script for a narrated explainer. visualBible pins
-//        one consistent subject/wardrobe/setting for the whole video, and
-//        every imagePrompt is already completed server-side with it plus
-//        a photorealistic style suffix (no text in image).
+// POST /scenes  { topic, title, hook, outline: string[], orientation?,
+//                 style?: "cinematic"|"documentary"|"graphic",
+//                 target?: "teaser"|"explainer" }
+//   -> { scenes: [{ narration, shots: [{ prompt, shotType, motion }] }],
+//        visualLanguage, style, target, source, model }
+//        Shot list for a narrated video. visualLanguage pins a motif,
+//        setting and palette (never a recurring face), and every shot
+//        prompt is completed server-side with it plus the style suffix.
 // POST /tts     { text, voice?: "male"|"female"|named } -> audio/mpeg bytes
-// POST /image   { prompt, size?, seed? } -> image bytes. A shared per-video
-//        seed keeps generated frames consistent with each other.
+// POST /image   { prompt, size?, style? } -> image bytes (KV-cached by
+//        prompt hash; FLUX runs 8 steps).
 //        No key needed by default: Cloudflare Workers AI on this account
 //        (FLUX schnell images, Deepgram Aura speech), with Google
 //        Translate TTS / Pollinations as fallbacks. When the
@@ -464,47 +465,83 @@ async function handlePlan(env, body) {
 
 // --- Narrated explainer: scene script (/scenes) + media (/tts, /image) ----
 
-// Every generated frame prompt gets this suffix server-side so a whole
-// video shares one photorealistic look (the per-video "visual bible" from
-// /scenes carries the specific subject/wardrobe/setting; this locks the
-// medium: cinematic photoreal still, consistent across frames, no text).
-function photoSuffix(orientation) {
-  const composition =
-    orientation === "portrait" ? " vertical 9:16 composition," : " wide 16:9 composition,";
-  return (
-    ` Photorealistic cinematic film still,${composition}` +
-    " natural skin and fabric texture, soft directional light, muted deep-violet and warm-amber color grade, shallow depth of field, shot on 35mm film, the same consistent subject, wardrobe and setting as the other frames of this video, no text, no letters, no watermark, no collage, no split screen."
-  );
+// Style presets. FLUX schnell has no negative prompt, so every suffix is
+// phrased positively (a single full-frame image, clean composition) and
+// never mentions text, collages or other things to avoid.
+const STYLE_SUFFIXES = {
+  cinematic:
+    "Cinematic still from a short film, anamorphic wide lens, dramatic side lighting, deep shadows, rich color grade, fine film grain, a single full-frame photograph.",
+  documentary:
+    "Documentary photograph, natural available light, candid framing, 35mm lens, true-to-life color, shallow depth of field, a single full-frame photograph.",
+  graphic:
+    "Minimal graphic illustration, flat geometric shapes, generous negative space, muted deep palette with one warm accent, crisp edges, a single full-frame composition.",
+};
+const STYLE_NAMES = ["cinematic", "documentary", "graphic"];
+
+function normalizeStyle(style) {
+  return STYLE_NAMES.includes(style) ? style : "cinematic";
 }
 
-const SCENES_PROMPT = `You write the scene-by-scene script for a short narrated explainer video (voice-over + one generated photorealistic frame per scene). Given the topic, chosen title, opening hook, and outline beats, respond with ONLY a JSON object (no markdown fences, no commentary) with exactly two keys:
-- "visualBible": one sentence (at most 45 words) defining the consistent look for the WHOLE video: the recurring main subject described concretely (who or what it is, appearance, distinctive clothing or features), the main setting, time of day and lighting, and the dominant colors. Every frame must share this exact subject, wardrobe, and place, so the video feels like one continuous shoot.
-- "scenes": 5 to 8 scenes in publish order. Each scene is an object with:
-  - "narration": the spoken voice-over for this scene, 18-32 words, written to be read aloud. The first scene must speak the hook (adapted, not copied word-for-word if clumsy aloud). Later scenes follow the outline beats in order; the last scene lands the payoff and a gentle call to action. Plain sentences, no markdown, no stage directions like "[music]".
-  - "caption": short on-screen text for this scene, at most 8 words.
-  - "imagePrompt": one vivid prompt for this scene's photorealistic frame: what is happening in this moment, the framing and the action. Refer to the recurring subject with the SAME concrete description used in visualBible (same features, same clothing) in every scene where they appear. Describe the picture only — the photographic style suffix is appended separately, so do not repeat style words.`;
+function styleSuffix(style, orientation) {
+  const base = STYLE_SUFFIXES[normalizeStyle(style)];
+  const framing =
+    orientation === "portrait"
+      ? " Vertical 9:16 framing."
+      : " Horizontal 16:9 framing.";
+  return ` ${base}${framing}`;
+}
+
+const SHOT_TYPES = ["wide", "medium", "detail", "insert", "graphic"];
+const SHOT_MOTIONS = ["zoom-in", "zoom-out", "pan-left", "pan-right"];
+// Workers AI usage multiplies with 8 steps and several shots per scene, so
+// a single video never asks for more than this many images.
+const MAX_SHOTS_PER_VIDEO = 18;
+
+const SCENES_PROMPT = `You are the director of a short narrated YouTube video made of still shots with a voice-over. Given the topic, the chosen title, the opening hook, outline beats, a target format and a style, respond with ONLY a JSON object (no markdown fences, no commentary) with exactly two keys:
+- "visualLanguage": one sentence (at most 40 words) describing the look shared by EVERY shot: the palette, the quality of light, the lens character, the main setting, and ONE recurring motif object or place. Describe a motif, never a recurring person or face.
+- "scenes": the scenes in publish order (4 to 6 for a teaser, 5 to 8 for a full explainer). Each scene is an object with:
+  - "narration": the spoken voice-over, written to be read aloud. A teaser scene is 10 to 16 words; a full explainer scene is 18 to 32 words. The first scene speaks the hook (adapted, not copied word-for-word if clumsy aloud). Later scenes follow the outline beats in order; the last scene lands the payoff and a gentle call to action. Plain sentences, no markdown, no stage directions like "[music]".
+  - "shots": 2 or 3 shots illustrating this scene's narration.
+Each shot is an object with:
+  - "prompt": 40 to 70 words as one natural sentence. Start with the concrete subject, action or object named in the words being spoken at that point of the narration, then the setting, the light and the framing. Depict what is said, not something merely pleasant.
+  - "shotType": one of "wide", "medium", "detail", "insert", "graphic".
+  - "motion": one of "zoom-in", "zoom-out", "pan-left", "pan-right".
+Shot rules: vary the shot type between consecutive shots (never two wides in a row). Favor hands, objects, places, backs of heads and silhouettes; keep close-up faces rare. Repeat the motif, setting and palette words from visualLanguage in every prompt so the shots feel like one film. The image style is appended by the server, so never mention style, camera brands, text or what should not appear.`;
 
 const SCENES_SCHEMA = {
   type: "object",
   properties: {
-    visualBible: { type: "string" },
+    visualLanguage: { type: "string" },
     scenes: {
       type: "array",
-      minItems: 5,
+      minItems: 4,
       maxItems: 8,
       items: {
         type: "object",
         properties: {
           narration: { type: "string" },
-          caption: { type: "string" },
-          imagePrompt: { type: "string" },
+          shots: {
+            type: "array",
+            minItems: 2,
+            maxItems: 3,
+            items: {
+              type: "object",
+              properties: {
+                prompt: { type: "string" },
+                shotType: { type: "string", enum: SHOT_TYPES },
+                motion: { type: "string", enum: SHOT_MOTIONS },
+              },
+              required: ["prompt", "shotType", "motion"],
+              additionalProperties: false,
+            },
+          },
         },
-        required: ["narration", "caption", "imagePrompt"],
+        required: ["narration", "shots"],
         additionalProperties: false,
       },
     },
   },
-  required: ["visualBible", "scenes"],
+  required: ["visualLanguage", "scenes"],
   additionalProperties: false,
 };
 
@@ -517,11 +554,13 @@ async function handleScenes(env, body) {
     .filter(Boolean)
     .slice(0, 8);
   const orientation = body.orientation === "portrait" ? "portrait" : "landscape";
+  const style = normalizeStyle(body.style);
+  const target = body.target === "explainer" ? "explainer" : "teaser";
   if (!topic || !title) return json({ error: "topic_and_title_required" }, 400);
   if (!env.GROQ_API_KEY) return json({ error: "server_misconfigured" }, 503);
 
   const cacheKey =
-    `scenes:v3:${orientation}:${title.toLowerCase()}:${outline.join("|").toLowerCase().slice(0, 200)}`;
+    `scenes:v4:${target}:${style}:${orientation}:${title.toLowerCase()}:${outline.join("|").toLowerCase().slice(0, 200)}`;
   if (env.CACHE) {
     const hit = await env.CACHE.get(cacheKey, { type: "json" });
     if (hit) return json({ ...hit, source: "cache" });
@@ -529,10 +568,10 @@ async function handleScenes(env, body) {
 
   const sceneRequest = {
     system: SCENES_PROMPT,
-    user: `Topic: ${topic}\nChosen title: ${title}\nOpening hook: ${hook}\nOutline beats:\n${outline.map((s, i) => `${i + 1}. ${s}`).join("\n")}\nWrite the scene script now.`,
-    schemaName: "scene_script",
+    user: `Topic: ${topic}\nChosen title: ${title}\nOpening hook: ${hook}\nOutline beats:\n${outline.map((s, i) => `${i + 1}. ${s}`).join("\n")}\nTarget format: ${target === "teaser" ? "20-30 second vertical teaser (Shorts style), 4-6 scenes, 10-16 words of narration per scene" : "full-length explainer, 5-8 scenes, 18-32 words of narration per scene"}\nVisual style: ${style}\nWrite the shot script now.`,
+    schemaName: "shot_script",
     schema: SCENES_SCHEMA,
-    maxTokens: 2000,
+    maxTokens: 3400,
   };
   // Strict-schema generation occasionally fails validation outright;
   // one retry clears most of those.
@@ -542,26 +581,39 @@ async function handleScenes(env, body) {
   if (errorResponse) return errorResponse;
 
   const clean = (v, max) => String(v || "").trim().slice(0, max);
-  const visualBible =
-    clean(parsed.visualBible, 420) ||
-    `A photorealistic video about ${topic} with one consistent recurring subject, wardrobe, setting and lighting in every frame.`;
-  const suffix = photoSuffix(orientation);
+  const visualLanguage =
+    clean(parsed.visualLanguage, 420) ||
+    `A film about ${topic}: a recurring motif object, one setting and a consistent deep-violet and warm-amber palette in every shot.`;
+  const suffix = styleSuffix(style, orientation);
+  let shotBudget = MAX_SHOTS_PER_VIDEO;
   const scenes = (Array.isArray(parsed.scenes) ? parsed.scenes : [])
     .map((s) => {
       const narration = clean(s.narration, 800);
-      const caption = clean(s.caption, 80);
-      let imagePrompt = clean(s.imagePrompt, 500);
-      if (!narration || !imagePrompt) return null;
-      if (!imagePrompt.includes("Photorealistic cinematic film still")) {
-        imagePrompt = `${imagePrompt} ${visualBible}${suffix}`;
-      }
-      return { narration, caption, imagePrompt };
+      const rawShots = Array.isArray(s.shots) ? s.shots : [];
+      const shots = rawShots
+        .map((shot) => {
+          let prompt = clean(shot.prompt, 700);
+          if (!prompt) return null;
+          if (!prompt.includes("single full-frame")) {
+            prompt = `${prompt} ${visualLanguage}${suffix}`;
+          }
+          return {
+            prompt,
+            shotType: SHOT_TYPES.includes(shot.shotType) ? shot.shotType : "wide",
+            motion: SHOT_MOTIONS.includes(shot.motion) ? shot.motion : "zoom-in",
+          };
+        })
+        .filter(Boolean)
+        .slice(0, Math.max(0, Math.min(3, shotBudget)));
+      shotBudget -= shots.length;
+      if (!narration || !shots.length) return null;
+      return { narration, shots };
     })
     .filter(Boolean)
     .slice(0, 8);
   if (scenes.length < 3) return json({ error: "invalid_scenes" }, 502);
 
-  const payload = { scenes, visualBible, model };
+  const payload = { scenes, visualLanguage, style, target, model };
   if (env.CACHE) {
     await env.CACHE.put(cacheKey, JSON.stringify(payload), {
       expirationTtl: 60 * 60 * 24 * 7,
@@ -701,13 +753,23 @@ function base64ToBytes(b64) {
   return bytes;
 }
 
+// FNV-1a hash for cache keys (prompts are long; KV keys cap at 512 bytes).
+function promptHash(text) {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) {
+    hash ^= text.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193) >>> 0;
+  }
+  return hash.toString(16).padStart(8, "0");
+}
+
 async function handleImage(env, body) {
   let prompt = String(body.prompt || "").trim().slice(0, 1000);
   if (!prompt) return json({ error: "prompt_required" }, 400);
   const size = IMAGE_SIZES.includes(body.size) ? body.size : "1536x1024";
   const orientation = size === "1024x1536" ? "portrait" : "landscape";
-  if (!prompt.includes("Photorealistic cinematic film still")) {
-    prompt += photoSuffix(orientation);
+  if (!prompt.includes("single full-frame")) {
+    prompt += styleSuffix(body.style, orientation);
   }
 
   // Preferred path when a key exists: OpenAI images.
@@ -716,16 +778,32 @@ async function handleImage(env, body) {
   }
 
   // Workers AI (no key; runs on this Cloudflare account): FLUX schnell.
+  // Images are cached by prompt hash in KV: retries, reopened plans and
+  // repeated storyboard generations skip the (quota-limited) model call.
+  const cacheKey = `img:v1:${promptHash(prompt)}`;
+  if (env.CACHE) {
+    const hit = await env.CACHE.get(cacheKey, { type: "arrayBuffer" });
+    if (hit && hit.byteLength > 0) {
+      const bytes = new Uint8Array(hit);
+      const ct = bytes[0] === 0xff && bytes[1] === 0xd8 ? "image/jpeg" : "image/png";
+      return binaryResponse(bytes, ct);
+    }
+  }
   let lastAiError = "";
   if (env.AI) {
     try {
-      // This model rejects width/height inputs (schema error 5006); the
-      // prompt's "wide 16:9 composition" wording carries the aspect.
-      // Note: this model rejects seed/width/height inputs (schema 5006);
-      // consistency comes from the visual-bible prompt repetition, and
-      // the per-video seed only reaches the Pollinations fallback below.
-      const bytes = await aiRunBytes(env, "@cf/black-forest-labs/flux-1-schnell", { prompt });
+      // The model rejects width/height/seed inputs (schema error 5006);
+      // the prompt's framing wording carries the aspect, and consistency
+      // comes from repeating the visual language in every prompt.
+      const bytes = await aiRunBytes(env, "@cf/black-forest-labs/flux-1-schnell", {
+        prompt,
+        steps: 8,
+      });
       if (bytes?.length) {
+        if (env.CACHE) {
+          const copy = bytes.slice().buffer;
+          await env.CACHE.put(cacheKey, copy, { expirationTtl: 60 * 60 * 24 * 7 });
+        }
         const ct = bytes[0] === 0xff && bytes[1] === 0xd8 ? "image/jpeg" : "image/png";
         return binaryResponse(bytes, ct);
       }

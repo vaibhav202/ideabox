@@ -705,6 +705,7 @@ fn setup_window() -> AppWindow {
         Arc::new(std::sync::Mutex::new(load_projects()));
     let current_state: Arc<std::sync::Mutex<Option<String>>> =
         Arc::new(std::sync::Mutex::new(None));
+    let storyboard: Storyboard = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     {
         let guard = projects_state.lock().unwrap_or_else(|p| p.into_inner());
         push_board(&ui, &guard);
@@ -714,6 +715,7 @@ fn setup_window() -> AppWindow {
     let projects_plan = projects_state.clone();
     let current_plan = current_state.clone();
     let angles_plan = angles_state.clone();
+    let storyboard_plan = storyboard.clone();
     ui.on_make_plan(move || {
         let Some(ui) = weak_plan.upgrade() else {
             return;
@@ -736,6 +738,7 @@ fn setup_window() -> AppWindow {
         let weak = weak_plan.clone();
         let projects = projects_plan.clone();
         let current = current_plan.clone();
+        let storyboard_plan = storyboard_plan.clone();
         std::thread::spawn(move || {
             let (hook, outline, description, hashtags, notice) =
                 fetch_plan(&topic, &angle.title, &angle.kind, &angle.source_title);
@@ -751,6 +754,8 @@ fn setup_window() -> AppWindow {
                 hashtags,
                 orientation: "landscape".into(),
                 voice: "female".into(),
+                style: "cinematic".into(),
+                target: "teaser".into(),
                 updated_at: now_millis(),
             };
             {
@@ -763,7 +768,7 @@ fn setup_window() -> AppWindow {
                 let Some(ui) = weak.upgrade() else {
                     return;
                 };
-                apply_plan(&ui, &project);
+                apply_plan(&ui, &project, &storyboard_plan);
                 {
                     let guard = projects.lock().unwrap_or_else(|p| p.into_inner());
                     push_board(&ui, &guard);
@@ -779,6 +784,7 @@ fn setup_window() -> AppWindow {
     let weak_open = ui.as_weak();
     let projects_open = projects_state.clone();
     let current_open = current_state.clone();
+    let storyboard_open = storyboard.clone();
     ui.on_open_project(move |id| {
         let id = id.to_string();
         *current_open.lock().unwrap_or_else(|p| p.into_inner()) = Some(id.clone());
@@ -787,7 +793,7 @@ fn setup_window() -> AppWindow {
             guard.iter().find(|p| p.id == id).cloned()
         };
         if let (Some(project), Some(ui)) = (project, weak_open.upgrade()) {
-            apply_plan(&ui, &project);
+            apply_plan(&ui, &project, &storyboard_open);
         }
     });
 
@@ -1052,13 +1058,13 @@ fn setup_window() -> AppWindow {
         copy_to_clipboard(text.as_str());
     });
 
-    // Narrated explainer: script first (shown immediately), then one voice
-    // clip + one illustration per scene, saved under media/<plan id>/.
-    // A 503 from the media endpoints ends the loop gracefully — the script
-    // stays on screen until the server media key is set.
+    // Narrated explainer: shot script first (shown immediately), then one
+    // voice clip per scene and one generated image per shot, saved under
+    // media/<plan id>/ with scenes.json as the storyboard metadata.
     let weak_narr = ui.as_weak();
     let projects_narr = projects_state.clone();
     let current_narr = current_state.clone();
+    let storyboard_narr = storyboard.clone();
     ui.on_narrate_video(move || {
         let id = current_narr
             .lock()
@@ -1075,126 +1081,166 @@ fn setup_window() -> AppWindow {
             return;
         }
         ui.set_narration_busy(true);
-        ui.set_narration_status("Writing the scene script…".into());
+        ui.set_narration_status("Writing the shot list…".into());
         // Assets are about to be replaced; any compiled video is stale.
         ui.set_video_ready(false);
         ui.set_video_status("".into());
         ui.set_scenes(ModelRc::new(VecModel::from(Vec::<SceneRow>::new())));
+        {
+            let mut guard = storyboard_narr.lock().unwrap_or_else(|p| p.into_inner());
+            guard.clear();
+        }
         let weak = weak_narr.clone();
+        let storyboard = storyboard_narr.clone();
         std::thread::spawn(move || {
-            let report = |status: String, data: Vec<SceneData>, busy: bool| {
+            let plan_id = project.id.clone();
+            let report = {
                 let weak = weak.clone();
-                let _ = slint::invoke_from_event_loop(move || {
-                    if let Some(ui) = weak.upgrade() {
-                        ui.set_scenes(ModelRc::new(VecModel::from(build_scene_rows(&data))));
-                        ui.set_narration_status(status.into());
-                        ui.set_narration_busy(busy);
-                    }
-                });
+                let storyboard = storyboard.clone();
+                let plan_id = plan_id.clone();
+                move |status: String, busy: bool| {
+                    let scenes = storyboard.lock().unwrap_or_else(|p| p.into_inner()).clone();
+                    let weak = weak.clone();
+                    let plan_id = plan_id.clone();
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(ui) = weak.upgrade() {
+                            push_storyboard(&ui, &scenes, &plan_id);
+                            ui.set_narration_status(status.into());
+                            ui.set_narration_busy(busy);
+                        }
+                    });
+                }
             };
-            let scenes = match fetch_scenes(&project) {
+            let remote = match fetch_scenes(&project) {
                 Ok(scenes) => scenes,
                 Err(msg) => {
-                    report(msg, Vec::new(), false);
+                    report(msg, false);
                     return;
                 }
             };
-            let total = scenes.len();
             // Clear assets from any previous script so a shorter new
-            // script (or a different file extension) cannot leave orphan
-            // scene files the composer would pick up later.
-            if let Ok(entries) = std::fs::read_dir(media_dir(&project.id)) {
+            // script cannot leave orphan scene files the composer would
+            // pick up later.
+            if let Ok(entries) = std::fs::read_dir(media_dir(&plan_id)) {
                 for entry in entries.flatten() {
-                    if entry.file_name().to_string_lossy().starts_with("scene-") {
+                    let name = entry.file_name().to_string_lossy().to_string();
+                    if name.starts_with("scene-") || name == "scenes.json" {
                         let _ = std::fs::remove_file(entry.path());
                     }
                 }
             }
-            let mut data: Vec<SceneData> = scenes
+            let mut states: Vec<SceneState> = remote
                 .iter()
-                .map(|sc| SceneData {
+                .map(|sc| SceneState {
                     narration: sc.narration.clone(),
-                    caption: sc.caption.clone(),
-                    image_rgba: None,
-                    has_audio: false,
+                    shots: sc
+                        .shots
+                        .iter()
+                        .enumerate()
+                        .map(|(j, sh)| ShotState {
+                            id: j as u32,
+                            prompt: sh.prompt.clone(),
+                            shot_type: sh.shot_type.clone(),
+                            motion: sh.motion.clone(),
+                            file: String::new(),
+                            thumb: None,
+                        })
+                        .collect(),
                 })
                 .collect();
-            report(
-                format!("Script ready — creating scene 1 of {total}…"),
-                data.clone(),
-                true,
-            );
-            let mut media_ready = true;
-            let mut audio_done = 0usize;
-            let mut image_done = 0usize;
+            {
+                let mut guard = storyboard.lock().unwrap_or_else(|p| p.into_inner());
+                *guard = states.clone();
+            }
+            write_scenes_json(&plan_id, &states);
+            report("Shot list ready…".into(), true);
+
+            let total = states.len();
+            let total_shots: usize = states.iter().map(|s| s.shots.len()).sum();
             let orientation = project_orientation(&project);
             let voice = project_voice(&project);
-            let seed = plan_seed(&project.id);
-            for (i, sc) in scenes.iter().enumerate() {
-                let status = format!("Creating scene {} of {total}: voice + illustration…", i + 1);
-                report(status, data.clone(), true);
+            let style = project_style(&project);
+            let size = if orientation == "portrait" {
+                "1024x1536"
+            } else {
+                "1536x1024"
+            };
+            let seed = plan_seed(&plan_id);
+            let mut audio_done = 0usize;
+            let mut image_done = 0usize;
+            for i in 0..total {
+                let narration = states[i].narration.clone();
+                report(
+                    format!("Scene {} of {total}: recording the voice…", i + 1),
+                    true,
+                );
                 match fetch_media(
                     "/tts",
-                    serde_json::json!({ "text": sc.narration, "voice": voice }),
+                    serde_json::json!({ "text": narration, "voice": voice }),
                     60,
                 ) {
                     Ok(bytes) => {
-                        save_media(&project.id, &format!("scene-{i}.mp3"), &bytes);
-                        data[i].has_audio = true;
+                        save_media(&plan_id, &format!("scene-{i}.mp3"), &bytes);
                         audio_done += 1;
                     }
-                    Err(503) => {
-                        media_ready = false;
-                        break;
-                    }
+                    Err(503) => break,
                     Err(_) => {}
                 }
-                match fetch_media(
-                    "/image",
-                    serde_json::json!({
-                        "prompt": sc.image_prompt,
-                        "seed": seed,
-                        "size": if orientation == "portrait" {
-                            "1024x1536"
-                        } else {
-                            "1536x1024"
-                        },
-                    }),
-                    120,
-                ) {
-                    Ok(bytes) => {
-                        data[i].image_rgba = decode_rgba(&bytes, orientation == "portrait");
-                        // Providers return JPEG or PNG; name the file by
-                        // magic bytes so later composition can sniff it.
-                        let ext = if bytes.starts_with(&[0xff, 0xd8]) {
-                            "jpg"
-                        } else {
-                            "png"
-                        };
-                        save_media(&project.id, &format!("scene-{i}.{ext}"), &bytes);
-                        image_done += 1;
+                let shot_count = states[i].shots.len();
+                for j in 0..shot_count {
+                    let (shot_id, prompt) = {
+                        let shot = &states[i].shots[j];
+                        (shot.id, shot.prompt.clone())
+                    };
+                    report(
+                        format!("Painting shot {} of {total_shots}…", image_done + 1),
+                        true,
+                    );
+                    match fetch_media(
+                        "/image",
+                        serde_json::json!({
+                            "prompt": prompt,
+                            "style": style,
+                            "seed": seed,
+                            "size": size,
+                        }),
+                        120,
+                    ) {
+                        Ok(bytes) => {
+                            remove_shot_files(&plan_id, i, shot_id);
+                            let name = shot_file(i, shot_id, &bytes);
+                            save_media(&plan_id, &name, &bytes);
+                            states[i].shots[j].file = name.clone();
+                            states[i].shots[j].thumb = load_thumb(&media_dir(&plan_id).join(&name));
+                            image_done += 1;
+                            write_scenes_json(&plan_id, &states);
+                            {
+                                let mut guard =
+                                    storyboard.lock().unwrap_or_else(|p| p.into_inner());
+                                *guard = states.clone();
+                            }
+                            report(
+                                format!("Painting shot {} of {total_shots}…", image_done),
+                                true,
+                            );
+                        }
+                        Err(503) => break,
+                        Err(_) => {}
                     }
-                    Err(503) => {
-                        media_ready = false;
-                        break;
-                    }
-                    Err(_) => {}
                 }
-                report(
-                    format!("Scene {} of {total} ready…", i + 1),
-                    data.clone(),
-                    true,
-                );
+                write_scenes_json(&plan_id, &states);
             }
-            let final_status = if media_ready {
-                format!(
-                    "Ready: {audio_done}/{total} voices, {image_done}/{total} images saved on this device"
-                )
+            write_pack(&plan_id, &project);
+            let final_status = if audio_done == total && image_done == total_shots {
+                format!("Ready: {total} scenes, {total_shots} shots with voice on this device")
+            } else if audio_done == 0 && image_done == 0 {
+                "The server could not create voice or images right now".to_string()
             } else {
-                "Script ready — voice & illustrations aren't available from the server right now"
-                    .to_string()
+                format!(
+                    "Partly ready: {audio_done}/{total} voices, {image_done}/{total_shots} shots"
+                )
             };
-            report(final_status, data, false);
+            report(final_status, false);
         });
     });
 
@@ -1269,8 +1315,10 @@ fn setup_window() -> AppWindow {
             .ok()
             .and_then(|m| m.modified().ok().map(|t| (m.len(), t)));
         let orientation = project_orientation(&project);
+        let title = project.title.clone();
+        let hook = project.hook.clone();
         std::thread::spawn(move || {
-            let result = android_compose_video(&dir, &output, orientation);
+            let result = android_compose_video(&dir, &output, orientation, &title, &hook);
             let output_ready = result.is_ok()
                 || match (prior_output, std::fs::metadata(&output)) {
                     (Some((len, modified)), Ok(m)) => {
@@ -1321,6 +1369,180 @@ fn setup_window() -> AppWindow {
                 "female".into()
             };
         });
+    });
+    let projects_style = projects_state.clone();
+    let current_style = current_state.clone();
+    ui.on_style_edited(move |v| {
+        mutate_current(&projects_style, &current_style, |p| {
+            p.style = match v {
+                1 => "documentary",
+                2 => "graphic",
+                _ => "cinematic",
+            }
+            .into();
+        });
+    });
+    let projects_format = projects_state.clone();
+    let current_format = current_state.clone();
+    ui.on_format_edited(move |v| {
+        mutate_current(&projects_format, &current_format, |p| {
+            p.target = if v == 1 {
+                "explainer".into()
+            } else {
+                "teaser".into()
+            };
+        });
+    });
+
+    // Storyboard editing: inline narration and per-shot actions. Every
+    // change persists scenes.json so the composer sees it immediately.
+    let weak_ne = ui.as_weak();
+    let storyboard_ne = storyboard.clone();
+    let current_ne = current_state.clone();
+    ui.on_narration_edited(move |scene, text| {
+        let id = current_ne.lock().unwrap_or_else(|p| p.into_inner()).clone();
+        let (Some(id), Some(ui)) = (id, weak_ne.upgrade()) else {
+            return;
+        };
+        let mut guard = storyboard_ne.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(s) = guard.get_mut(scene.max(0) as usize) {
+            s.narration = text.to_string();
+            write_scenes_json(&id, &guard);
+            push_storyboard(&ui, &guard, &id);
+        }
+    });
+
+    let weak_sm = ui.as_weak();
+    let storyboard_sm = storyboard.clone();
+    let current_sm = current_state.clone();
+    ui.on_shot_motion(move |scene, shot| {
+        let id = current_sm.lock().unwrap_or_else(|p| p.into_inner()).clone();
+        let (Some(id), Some(ui)) = (id, weak_sm.upgrade()) else {
+            return;
+        };
+        let mut guard = storyboard_sm.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(sh) = guard
+            .get_mut(scene.max(0) as usize)
+            .and_then(|s| s.shots.get_mut(shot.max(0) as usize))
+        {
+            sh.motion = match sh.motion.as_str() {
+                "zoom-in" => "zoom-out",
+                "zoom-out" => "pan-left",
+                "pan-left" => "pan-right",
+                _ => "zoom-in",
+            }
+            .into();
+        }
+        write_scenes_json(&id, &guard);
+        push_storyboard(&ui, &guard, &id);
+    });
+
+    let weak_sro = ui.as_weak();
+    let storyboard_sro = storyboard.clone();
+    let current_sro = current_state.clone();
+    ui.on_shot_remove(move |scene, shot| {
+        let id = current_sro
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone();
+        let (Some(id), Some(ui)) = (id, weak_sro.upgrade()) else {
+            return;
+        };
+        let mut guard = storyboard_sro.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(s) = guard.get_mut(scene.max(0) as usize) {
+            let pos = shot.max(0) as usize;
+            if pos < s.shots.len() {
+                let removed = s.shots.remove(pos);
+                remove_shot_files(&id, scene.max(0) as usize, removed.id);
+            }
+        }
+        write_scenes_json(&id, &guard);
+        push_storyboard(&ui, &guard, &id);
+    });
+
+    let weak_sg = ui.as_weak();
+    let storyboard_sg = storyboard.clone();
+    let projects_sg = projects_state.clone();
+    let current_sg = current_state.clone();
+    ui.on_shot_regenerate(move |scene, shot| {
+        let id = current_sg.lock().unwrap_or_else(|p| p.into_inner()).clone();
+        let Some(id) = id else { return };
+        let (shot_id, prompt) = {
+            let guard = storyboard_sg.lock().unwrap_or_else(|p| p.into_inner());
+            match guard
+                .get(scene.max(0) as usize)
+                .and_then(|s| s.shots.get(shot.max(0) as usize))
+            {
+                Some(sh) => (sh.id, sh.prompt.clone()),
+                None => return,
+            }
+        };
+        let project = {
+            let guard = projects_sg.lock().unwrap_or_else(|p| p.into_inner());
+            guard.iter().find(|p| p.id == id).cloned()
+        };
+        let Some(project) = project else { return };
+        let Some(ui) = weak_sg.upgrade() else { return };
+        ui.set_narration_status("Regenerating the shot…".into());
+        let scene = scene.max(0) as usize;
+        let orientation = project_orientation(&project).to_string();
+        let style = project_style(&project).to_string();
+        let weak_sg = weak_sg.clone();
+        let storyboard_sg = storyboard_sg.clone();
+        std::thread::spawn(move || {
+            let size = if orientation == "portrait" {
+                "1024x1536"
+            } else {
+                "1536x1024"
+            };
+            let result = fetch_media(
+                "/image",
+                serde_json::json!({ "prompt": prompt, "style": style, "size": size }),
+                120,
+            );
+            let Ok(bytes) = result else {
+                let weak = weak_sg.clone();
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(ui) = weak.upgrade() {
+                        ui.set_narration_status("Could not regenerate the shot".into());
+                    }
+                });
+                return;
+            };
+            remove_shot_files(&id, scene, shot_id);
+            let name = shot_file(scene, shot_id, &bytes);
+            save_media(&id, &name, &bytes);
+            let thumb = load_thumb(&media_dir(&id).join(&name));
+            let mut guard = storyboard_sg.lock().unwrap_or_else(|p| p.into_inner());
+            if let Some(s) = guard.get_mut(scene) {
+                if let Some(sh) = s.shots.iter_mut().find(|sh| sh.id == shot_id) {
+                    sh.file = name;
+                    sh.thumb = thumb;
+                }
+            }
+            write_scenes_json(&id, &guard);
+            let scenes = guard.clone();
+            drop(guard);
+            let weak = weak_sg.clone();
+            let _ = slint::invoke_from_event_loop(move || {
+                if let Some(ui) = weak.upgrade() {
+                    push_storyboard(&ui, &scenes, &id);
+                    ui.set_narration_status("Shot regenerated".into());
+                }
+            });
+        });
+    });
+
+    let weak_sp = ui.as_weak();
+    let current_sp = current_state.clone();
+    ui.on_share_pack(move || {
+        let id = current_sp.lock().unwrap_or_else(|p| p.into_inner()).clone();
+        let Some(id) = id else { return };
+        if let Err(e) = android_share_pack(&format!("ideabox-{id}.mp4")) {
+            if let Some(ui) = weak_sp.upgrade() {
+                ui.set_video_status(format!("Could not share the pack: {e}").into());
+            }
+        }
     });
     // Open/share the exported MP4 (Movies/IdeaBox/ideabox-<plan id>.mp4).
     let weak_ov = ui.as_weak();
@@ -1516,6 +1738,10 @@ struct Project {
     orientation: String,
     #[serde(default)]
     voice: String,
+    #[serde(default)]
+    style: String,
+    #[serde(default)]
+    target: String,
     updated_at: i64,
 }
 
@@ -1531,6 +1757,22 @@ fn project_orientation(p: &Project) -> &'static str {
 
 fn project_voice(p: &Project) -> &'static str {
     if p.voice == "male" { "male" } else { "female" }
+}
+
+fn project_style(p: &Project) -> &'static str {
+    match p.style.as_str() {
+        "documentary" => "documentary",
+        "graphic" => "graphic",
+        _ => "cinematic",
+    }
+}
+
+fn project_target(p: &Project) -> &'static str {
+    if p.target == "explainer" {
+        "explainer"
+    } else {
+        "teaser"
+    }
 }
 
 /// Stable per-plan seed so every frame of one video is generated with
@@ -1749,8 +1991,7 @@ fn apply_outline(ui: &AppWindow, project: &Project) {
     ui.set_plan_outline(ModelRc::new(VecModel::from(rows)));
 }
 
-fn apply_plan(ui: &AppWindow, project: &Project) {
-    ui.set_scenes(ModelRc::new(VecModel::from(Vec::<SceneRow>::new())));
+fn apply_plan(ui: &AppWindow, project: &Project, storyboard: &Storyboard) {
     ui.set_narration_busy(false);
     ui.set_narration_status("".into());
     ui.set_video_busy(false);
@@ -1778,6 +2019,16 @@ fn apply_plan(ui: &AppWindow, project: &Project) {
     } else {
         0
     });
+    ui.set_style_index(match project_style(project) {
+        "documentary" => 1,
+        "graphic" => 2,
+        _ => 0,
+    });
+    ui.set_format_index(if project_target(project) == "explainer" {
+        1
+    } else {
+        0
+    });
     ui.set_plan_id(project.id.clone().into());
     ui.set_plan_topic(project.topic.clone().into());
     ui.set_plan_kind(kind_label(&project.angle_kind).into());
@@ -1786,6 +2037,25 @@ fn apply_plan(ui: &AppWindow, project: &Project) {
     ui.set_plan_desc(project.description.clone().into());
     ui.set_plan_tags(project.hashtags.join(" ").into());
     apply_outline(ui, project);
+    // Restore the storyboard from scenes.json (if this plan made one).
+    let restored: Vec<SceneState> =
+        std::fs::read_to_string(media_dir(&project.id).join("scenes.json"))
+            .ok()
+            .and_then(|text| serde_json::from_str(&text).ok())
+            .unwrap_or_default();
+    let mut restored = restored;
+    for scene in &mut restored {
+        for shot in &mut scene.shots {
+            if !shot.file.is_empty() {
+                shot.thumb = load_thumb(&media_dir(&project.id).join(&shot.file));
+            }
+        }
+    }
+    {
+        let mut guard = storyboard.lock().unwrap_or_else(|p| p.into_inner());
+        *guard = restored.clone();
+    }
+    push_storyboard(ui, &restored, &project.id);
     ui.set_plan_loading(false);
 }
 
@@ -1901,16 +2171,24 @@ fn fetch_plan(
     )
 }
 
-// --- Narrated explainer: scene script (/scenes) + media (/tts, /image) ----
+// --- Narrated explainer: shot script (/scenes) + media (/tts, /image) ------
+
+#[derive(Clone, Default, serde::Deserialize)]
+struct RemoteShot {
+    #[serde(default)]
+    prompt: String,
+    #[serde(default, rename = "shotType")]
+    shot_type: String,
+    #[serde(default)]
+    motion: String,
+}
 
 #[derive(Clone, Default, serde::Deserialize)]
 struct RemoteScene {
     #[serde(default)]
     narration: String,
     #[serde(default)]
-    caption: String,
-    #[serde(default, rename = "imagePrompt")]
-    image_prompt: String,
+    shots: Vec<RemoteShot>,
 }
 
 #[derive(Default, serde::Deserialize)]
@@ -1919,41 +2197,125 @@ struct RemoteScenes {
     scenes: Vec<RemoteScene>,
 }
 
-/// Worker-thread scene payload. `slint::Image` is not Send, so decoded RGBA
-/// pixels cross threads and the rows are built on the event-loop thread.
-#[derive(Clone)]
-struct SceneData {
-    narration: String,
-    caption: String,
-    image_rgba: Option<(u32, u32, Vec<u8>)>,
-    has_audio: bool,
+/// One shot in the persisted storyboard. `scenes.json` in the plan's media
+/// directory is this list serialized: the composer reads narration and
+/// motion from it, and the app restores the storyboard from it.
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
+struct ShotState {
+    #[serde(default)]
+    id: u32,
+    #[serde(default)]
+    prompt: String,
+    #[serde(default, rename = "type")]
+    shot_type: String,
+    #[serde(default)]
+    motion: String,
+    #[serde(default)]
+    file: String,
+    /// Decoded thumbnail pixels, kept only in memory for the UI.
+    #[serde(skip)]
+    thumb: Option<(u32, u32, Vec<u8>)>,
 }
 
-fn build_scene_rows(scenes: &[SceneData]) -> Vec<SceneRow> {
-    scenes
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
+struct SceneState {
+    #[serde(default)]
+    narration: String,
+    #[serde(default)]
+    shots: Vec<ShotState>,
+}
+
+/// Storyboard shared with the UI callbacks (persisted per plan).
+type Storyboard = std::sync::Arc<std::sync::Mutex<Vec<SceneState>>>;
+
+fn rgba_image(rgba: &(u32, u32, Vec<u8>)) -> slint::Image {
+    let (w, h, raw) = rgba;
+    let mut buf = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::new(*w, *h);
+    buf.make_mut_bytes().copy_from_slice(raw);
+    slint::Image::from_rgba8(buf)
+}
+
+/// Decodes an image file and shrinks it to a storyboard thumbnail so many
+/// shots can live in the UI without holding full frames in memory.
+fn load_thumb(path: &std::path::Path) -> Option<(u32, u32, Vec<u8>)> {
+    let bytes = std::fs::read(path).ok()?;
+    let img = image::load_from_memory(&bytes).ok()?;
+    let width: u32 = 320;
+    let height = (img.height() * width / img.width().max(1)).max(1);
+    let thumb = image::imageops::thumbnail(&img, width, height);
+    Some((thumb.width(), thumb.height(), thumb.into_raw()))
+}
+
+fn push_storyboard(ui: &AppWindow, scenes: &[SceneState], plan_id: &str) {
+    let dir = media_dir(plan_id);
+    let rows: Vec<SceneRow> = scenes
         .iter()
-        .map(|sc| {
-            let image = match &sc.image_rgba {
-                Some((w, h, raw)) => {
-                    let mut buf = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::new(*w, *h);
-                    buf.make_mut_bytes().copy_from_slice(raw);
-                    slint::Image::from_rgba8(buf)
-                }
-                None => slint::Image::default(),
-            };
+        .enumerate()
+        .map(|(i, sc)| {
+            let shots: Vec<ShotRow> = sc
+                .shots
+                .iter()
+                .map(|sh| ShotRow {
+                    thumb: sh.thumb.as_ref().map(rgba_image).unwrap_or_default(),
+                    has_image: sh.thumb.is_some(),
+                    label: format!("{} · {}", sh.shot_type, sh.motion).into(),
+                })
+                .collect();
             SceneRow {
                 narration: sc.narration.clone().into(),
-                caption: sc.caption.clone().into(),
-                has_image: sc.image_rgba.is_some(),
-                image,
-                has_audio: sc.has_audio,
+                has_audio: dir.join(format!("scene-{i}.mp3")).exists(),
+                shots: ModelRc::new(VecModel::from(shots)),
             }
         })
-        .collect()
+        .collect();
+    ui.set_scenes(ModelRc::new(VecModel::from(rows)));
 }
 
-/// Asks the Worker for a scene-by-scene script from the current plan.
-/// Ticked outline beats win; with none ticked, all beats are used.
+fn write_scenes_json(plan_id: &str, scenes: &[SceneState]) {
+    let dir = media_dir(plan_id);
+    let _ = std::fs::create_dir_all(&dir);
+    if let Ok(text) = serde_json::to_string_pretty(scenes) {
+        let _ = std::fs::write(dir.join("scenes.json"), text);
+    }
+}
+
+fn write_pack(plan_id: &str, project: &Project) {
+    let dir = media_dir(plan_id);
+    let _ = std::fs::create_dir_all(&dir);
+    let text = format!(
+        "{}\n\n{}\n\n{}",
+        project.title,
+        project.description,
+        project.hashtags.join(" ")
+    );
+    let _ = std::fs::write(dir.join("ideapack.txt"), text);
+}
+
+fn shot_file(scene: usize, id: u32, bytes: &[u8]) -> String {
+    // Providers return JPEG or PNG; name the file by magic bytes so the
+    // composer and the app can decode it later.
+    let ext = if bytes.starts_with(&[0xff, 0xd8]) {
+        "jpg"
+    } else {
+        "png"
+    };
+    format!("scene-{scene}-shot-{id}.{ext}")
+}
+
+fn remove_shot_files(plan_id: &str, scene: usize, id: u32) {
+    let dir = media_dir(plan_id);
+    let prefix = format!("scene-{scene}-shot-{id}.");
+    if let Ok(entries) = std::fs::read_dir(&dir) {
+        for entry in entries.flatten() {
+            if entry.file_name().to_string_lossy().starts_with(&prefix) {
+                let _ = std::fs::remove_file(entry.path());
+            }
+        }
+    }
+}
+
+/// Asks the Worker for a shot list from the current plan. Ticked outline
+/// beats win; with none ticked, all beats are used.
 fn fetch_scenes(project: &Project) -> Result<Vec<RemoteScene>, String> {
     let Some(base) = option_env!("IDEABOX_BACKEND_URL") else {
         return Err("No connection — showing offline plan".into());
@@ -1975,28 +2337,30 @@ fn fetch_scenes(project: &Project) -> Result<Vec<RemoteScene>, String> {
         "hook": project.hook,
         "outline": outline,
         "orientation": project_orientation(project),
+        "style": project_style(project),
+        "target": project_target(project),
     });
     let resp = ureq::post(&format!("{base}/scenes"))
-        .timeout(std::time::Duration::from_secs(30))
+        .timeout(std::time::Duration::from_secs(45))
         .send_json(body)
         .map_err(|e| match &e {
-            ureq::Error::Status(..) => "Generator hiccup — could not write scenes".to_string(),
-            _ => "No connection — could not write scenes".to_string(),
+            ureq::Error::Status(..) => "Generator hiccup — could not write shots".to_string(),
+            _ => "No connection — could not write shots".to_string(),
         })?;
     let remote: RemoteScenes = resp
         .into_json()
-        .map_err(|_| "Generator hiccup — could not write scenes".to_string())?;
+        .map_err(|_| "Generator hiccup — could not write shots".to_string())?;
     if remote
         .scenes
         .iter()
-        .all(|sc| sc.narration.trim().is_empty())
+        .all(|sc| sc.narration.trim().is_empty() || sc.shots.is_empty())
     {
-        return Err("Generator hiccup — could not write scenes".into());
+        return Err("Generator hiccup — could not write shots".into());
     }
     Ok(remote
         .scenes
         .into_iter()
-        .filter(|sc| !sc.narration.trim().is_empty())
+        .filter(|sc| !sc.narration.trim().is_empty() && !sc.shots.is_empty())
         .collect())
 }
 
@@ -2353,6 +2717,8 @@ fn android_compose_video(
     media_dir: &std::path::Path,
     output: &std::path::Path,
     orientation: &str,
+    title: &str,
+    hook: &str,
 ) -> Result<String, String> {
     let Some(&stored) = ANDROID_VM.get() else {
         return Err("Android runtime not ready".into());
@@ -2373,16 +2739,20 @@ fn android_compose_video(
             .new_string(output.to_string_lossy().as_ref())
             .map_err(|e| e.to_string())?;
         let orient_s = env.new_string(orientation).map_err(|e| e.to_string())?;
+        let title_s = env.new_string(title).map_err(|e| e.to_string())?;
+        let hook_s = env.new_string(hook).map_err(|e| e.to_string())?;
         let value = env
             .call_static_method(
                 &class,
                 "composeSafe",
-                "(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;",
+                "(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;",
                 &[
                     jni::objects::JValue::Object(&context),
                     jni::objects::JValue::Object(&dir_s),
                     jni::objects::JValue::Object(&out_s),
                     jni::objects::JValue::Object(&orient_s),
+                    jni::objects::JValue::Object(&title_s),
+                    jni::objects::JValue::Object(&hook_s),
                 ],
             )
             .map_err(|e| {
@@ -2412,6 +2782,8 @@ fn android_compose_video(
     _media_dir: &std::path::Path,
     _output: &std::path::Path,
     _orientation: &str,
+    _title: &str,
+    _hook: &str,
 ) -> Result<String, String> {
     Err("Video compile runs in the Android app".into())
 }
@@ -2475,6 +2847,11 @@ fn android_share_video(display_name: &str) -> Result<(), String> {
     android_video_action("shareVideoSafe", display_name)
 }
 
+#[cfg(target_os = "android")]
+fn android_share_pack(display_name: &str) -> Result<(), String> {
+    android_video_action("sharePackSafe", display_name)
+}
+
 #[cfg(not(target_os = "android"))]
 fn android_open_video(_display_name: &str) -> Result<(), String> {
     Err("Opening videos runs in the Android app".into())
@@ -2483,6 +2860,11 @@ fn android_open_video(_display_name: &str) -> Result<(), String> {
 #[cfg(not(target_os = "android"))]
 fn android_share_video(_display_name: &str) -> Result<(), String> {
     Err("Sharing videos runs in the Android app".into())
+}
+
+#[cfg(not(target_os = "android"))]
+fn android_share_pack(_display_name: &str) -> Result<(), String> {
+    Err("Sharing the pack runs in the Android app".into())
 }
 
 /// Copies text to the system clipboard. Android uses the app's
