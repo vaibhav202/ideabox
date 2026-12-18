@@ -2,6 +2,7 @@ package com.ideabox;
 
 import android.content.ContentValues;
 import android.content.Context;
+import android.content.Intent;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.media.MediaCodec;
@@ -76,6 +77,24 @@ public class VideoComposer {
     public static String composeSafe(Context context, String mediaDirPath, String outputPath) {
         try {
             return compose(context, mediaDirPath, outputPath);
+        } catch (Throwable t) {
+            return "ERROR: " + t.toString();
+        }
+    }
+
+    /** Opens the in-app player for a compiled private MP4.
+     *  Returns "OK" or "ERROR: …" for the JNI bridge. */
+    public static String playVideoSafe(Context context, String videoPath) {
+        try {
+            File file = new File(videoPath);
+            if (!file.isFile() || file.length() == 0) {
+                return "ERROR: compiled video not found";
+            }
+            Intent intent = new Intent(context, PlayerActivity.class);
+            intent.putExtra(PlayerActivity.EXTRA_VIDEO_PATH, file.getAbsolutePath());
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            context.startActivity(intent);
+            return "OK";
         } catch (Throwable t) {
             return "ERROR: " + t.toString();
         }

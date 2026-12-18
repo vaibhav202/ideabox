@@ -1074,6 +1074,9 @@ fn setup_window() -> AppWindow {
         }
         ui.set_narration_busy(true);
         ui.set_narration_status("Writing the scene script…".into());
+        // Assets are about to be replaced; any compiled video is stale.
+        ui.set_video_ready(false);
+        ui.set_video_status("".into());
         ui.set_scenes(ModelRc::new(VecModel::from(Vec::<SceneRow>::new())));
         let weak = weak_narr.clone();
         std::thread::spawn(move || {
@@ -1198,12 +1201,14 @@ fn setup_window() -> AppWindow {
             .unwrap_or(false);
         if !has_scenes {
             composing.store(false, std::sync::atomic::Ordering::SeqCst);
+            ui.set_video_ready(false);
             ui.set_video_status(
                 "Create the narrated explainer first — scenes come before compiling".into(),
             );
             return;
         }
         ui.set_video_busy(true);
+        ui.set_video_ready(false);
         ui.set_video_status("Preparing scenes…".into());
         let weak_poll = weak_cv.clone();
         let composing_poll = composing.clone();
@@ -1230,25 +1235,54 @@ fn setup_window() -> AppWindow {
         let weak = weak_cv.clone();
         let composing_done = composing.clone();
         let output = dir.join("video.mp4");
+        // Identity of any previously compiled video, so a failed recompile
+        // only restores Play when that file is untouched (a failed merge
+        // can leave a partial MP4 at the same path).
+        let prior_output = std::fs::metadata(&output)
+            .ok()
+            .and_then(|m| m.modified().ok().map(|t| (m.len(), t)));
         std::thread::spawn(move || {
             let result = android_compose_video(&dir, &output);
+            let output_ready = result.is_ok()
+                || match (prior_output, std::fs::metadata(&output)) {
+                    (Some((len, modified)), Ok(m)) => {
+                        m.is_file() && m.len() == len && m.modified().ok() == Some(modified)
+                    }
+                    _ => false,
+                };
             composing_done.store(false, std::sync::atomic::Ordering::SeqCst);
             let _ = slint::invoke_from_event_loop(move || {
                 if let Some(ui) = weak.upgrade() {
                     ui.set_video_busy(false);
                     match result {
                         Ok(path) => {
+                            ui.set_video_ready(true);
                             ui.set_video_status(format!("Video saved to {path}").into());
                             ui.set_snackbar_text("Video compiled".into());
                             ui.set_snackbar_visible(true);
                         }
                         Err(e) => {
+                            ui.set_video_ready(output_ready);
                             ui.set_video_status(format!("Video compile failed: {e}").into());
                         }
                     }
                 }
             });
         });
+    });
+
+    // Play the compiled MP4 in the in-app player activity.
+    let weak_pv = ui.as_weak();
+    let current_pv = current_state.clone();
+    ui.on_play_video(move || {
+        let id = current_pv.lock().unwrap_or_else(|p| p.into_inner()).clone();
+        let (Some(id), Some(ui)) = (id, weak_pv.upgrade()) else {
+            return;
+        };
+        let path = media_dir(&id).join("video.mp4");
+        if let Err(e) = android_play_video(&path) {
+            ui.set_video_status(format!("Could not play video: {e}").into());
+        }
     });
 
     ui
@@ -1629,7 +1663,20 @@ fn apply_plan(ui: &AppWindow, project: &Project) {
     ui.set_narration_busy(false);
     ui.set_narration_status("".into());
     ui.set_video_busy(false);
-    ui.set_video_status("".into());
+    // Playback is Android-only (in-app player activity); on other targets
+    // there is never a compiled video to offer.
+    #[cfg(target_os = "android")]
+    let compiled_ready = std::fs::metadata(media_dir(&project.id).join("video.mp4"))
+        .map(|m| m.is_file() && m.len() > 0)
+        .unwrap_or(false);
+    #[cfg(not(target_os = "android"))]
+    let compiled_ready = false;
+    ui.set_video_ready(compiled_ready);
+    ui.set_video_status(if compiled_ready {
+        "Video ready to play".into()
+    } else {
+        "".into()
+    });
     ui.set_plan_id(project.id.clone().into());
     ui.set_plan_topic(project.topic.clone().into());
     ui.set_plan_kind(kind_label(&project.angle_kind).into());
@@ -2259,6 +2306,61 @@ fn android_compose_video(
     _output: &std::path::Path,
 ) -> Result<String, String> {
     Err("Video compile runs in the Android app".into())
+}
+
+/// Opens the in-app player activity for a compiled private MP4.
+#[cfg(target_os = "android")]
+fn android_play_video(video_path: &std::path::Path) -> Result<(), String> {
+    let Some(&stored) = ANDROID_VM.get() else {
+        return Err("Android runtime not ready".into());
+    };
+    let vm_ptr = stored as *mut std::ffi::c_void;
+    let vm = unsafe { jni::JavaVM::from_raw(vm_ptr.cast()).map_err(|e| e.to_string())? };
+    let mut guard = vm
+        .attach_current_thread()
+        .map_err(|e| format!("attach failed: {e}"))?;
+    let env: &mut jni::JNIEnv = &mut guard;
+    let _ = env.exception_clear();
+    let run = (|| -> Result<(), String> {
+        let (class, context) = load_composer_class(env).ok_or("composer class not found")?;
+        let path_s = env
+            .new_string(video_path.to_string_lossy().as_ref())
+            .map_err(|e| e.to_string())?;
+        let value = env
+            .call_static_method(
+                &class,
+                "playVideoSafe",
+                "(Landroid/content/Context;Ljava/lang/String;)Ljava/lang/String;",
+                &[
+                    jni::objects::JValue::Object(&context),
+                    jni::objects::JValue::Object(&path_s),
+                ],
+            )
+            .map_err(|e| {
+                let _ = env.exception_clear();
+                format!("player call failed: {e:?}")
+            })?;
+        let obj = value.l().map_err(|e| e.to_string())?;
+        let jstring = unsafe { jni::objects::JString::from_raw(obj.as_raw()) };
+        let java_str = env.get_string(&jstring).map_err(|e| e.to_string())?;
+        let text = java_str
+            .to_str()
+            .map(|s| s.to_string())
+            .map_err(|_| "bad player result".to_string())?;
+        match text.strip_prefix("ERROR: ") {
+            Some(msg) => Err(msg.to_string()),
+            None => Ok(()),
+        }
+    })();
+    if run.is_err() {
+        let _ = env.exception_clear();
+    }
+    run
+}
+
+#[cfg(not(target_os = "android"))]
+fn android_play_video(_video_path: &std::path::Path) -> Result<(), String> {
+    Err("Video playback runs in the Android app".into())
 }
 
 /// Copies text to the system clipboard. Android uses the app's

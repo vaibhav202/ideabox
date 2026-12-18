@@ -701,7 +701,9 @@ component PlanContent inherits VerticalLayout {
     callback narration-clicked(string);
     in property <bool> video-busy: false;
     in property <string> video-status: "";
+    in property <bool> video-ready: false;
     callback compile-requested();
+    callback play-requested();
 
     spacing: 12px;
 
@@ -1005,6 +1007,13 @@ component PlanContent inherits VerticalLayout {
                     if (!root.video-busy) {
                         root.compile-requested();
                     }
+                }
+            }
+
+            if root.video-ready && !root.video-busy: FilledButton {
+                text: "Play video";
+                clicked => {
+                    root.play-requested();
                 }
             }
 
@@ -1440,6 +1449,7 @@ export component AppWindow inherits Window {
     in-out property <string> narration-status: "";
     in-out property <bool> video-busy: false;
     in-out property <string> video-status: "";
+    in-out property <bool> video-ready: false;
     in-out property <[ProjectRow]> board;
     in-out property <bool> board-empty: true;
     in-out property <bool> library-editing: false;
@@ -1470,6 +1480,7 @@ export component AppWindow inherits Window {
     callback outline-all();
     callback narrate-video();
     callback compile-video();
+    callback play-video();
     callback library-edit-toggled();
     callback toggle-select(string);
     callback select-all();
@@ -1716,6 +1727,7 @@ export component AppWindow inherits Window {
                         narration-status: root.narration-status;
                         video-busy: root.video-busy;
                         video-status: root.video-status;
+                        video-ready: root.video-ready;
                         all-done: root.outline-all-done;
                         title-edited(t) => {
                             root.plan-set-title(t);
@@ -1753,6 +1765,9 @@ export component AppWindow inherits Window {
                         }
                         compile-requested => {
                             root.compile-video();
+                        }
+                        play-requested => {
+                            root.play-video();
                         }
                     }
                 }
@@ -1982,6 +1997,7 @@ export component AppWindow inherits Window {
                         narration-status: root.narration-status;
                         video-busy: root.video-busy;
                         video-status: root.video-status;
+                        video-ready: root.video-ready;
                         all-done: root.outline-all-done;
                         title-edited(t) => {
                             root.plan-set-title(t);
@@ -2019,6 +2035,9 @@ export component AppWindow inherits Window {
                         }
                         compile-requested => {
                             root.compile-video();
+                        }
+                        play-requested => {
+                            root.play-video();
                         }
                     }
                 }
