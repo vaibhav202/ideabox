@@ -674,6 +674,40 @@ component AnglesContent inherits VerticalLayout {
     }
 }
 
+// Two-option segmented choice (MD3 pills): selected is filled primary.
+component ChoiceRow inherits HorizontalLayout {
+    in property <[string]> options;
+    in-out property <int> selected: 0;
+    callback changed(int);
+
+    spacing: 8px;
+
+    for opt[idx] in root.options: Rectangle {
+        horizontal-stretch: 1;
+        height: 36px;
+        border-radius: 18px;
+        background: idx == root.selected ? Theme.primary : Theme.secondary-container;
+
+        animate background { duration: 200ms; }
+
+        Text {
+            text: opt;
+            font-size: 13px;
+            font-weight: 500;
+            color: idx == root.selected ? Theme.on-primary : Theme.on-secondary-container;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+
+        TouchArea {
+            clicked => {
+                root.selected = idx;
+                root.changed(idx);
+            }
+        }
+    }
+}
+
 component PlanContent inherits VerticalLayout {
     in property <string> topic;
     in property <string> kind;
@@ -703,7 +737,14 @@ component PlanContent inherits VerticalLayout {
     in property <string> video-status: "";
     in property <bool> video-ready: false;
     callback compile-requested();
-    callback play-requested();
+    callback open-requested();
+    callback share-requested();
+    in-out property <int> img-orientation: 0;
+    in-out property <int> tts-voice: 0;
+    in-out property <int> image-source: 0;
+    callback orientation-edited(int);
+    callback voice-edited(int);
+    callback image-source-edited(int);
 
     spacing: 12px;
 
@@ -929,10 +970,59 @@ component PlanContent inherits VerticalLayout {
             }
 
             Text {
-                text: "Turns the hook and outline into scenes with voice-over and an illustration each.";
+                text: "Turns the hook and outline into scenes with voice-over and an image each.";
                 font-size: 12px;
                 color: Theme.on-surface-variant;
                 wrap: word-wrap;
+            }
+
+            VerticalLayout {
+                spacing: 4px;
+
+                Text {
+                    text: "Images";
+                    font-size: 12px;
+                    font-weight: 600;
+                    color: Theme.on-surface-variant;
+                }
+
+                ChoiceRow {
+                    options: ["Photos", "Illustrations"];
+                    selected <=> root.image-source;
+                    changed(i) => {
+                        root.image-source-edited(i);
+                    }
+                }
+
+                Text {
+                    text: "Orientation";
+                    font-size: 12px;
+                    font-weight: 600;
+                    color: Theme.on-surface-variant;
+                }
+
+                ChoiceRow {
+                    options: ["Landscape", "Portrait"];
+                    selected <=> root.img-orientation;
+                    changed(i) => {
+                        root.orientation-edited(i);
+                    }
+                }
+
+                Text {
+                    text: "Voice";
+                    font-size: 12px;
+                    font-weight: 600;
+                    color: Theme.on-surface-variant;
+                }
+
+                ChoiceRow {
+                    options: ["Female voice", "Male voice"];
+                    selected <=> root.tts-voice;
+                    changed(i) => {
+                        root.voice-edited(i);
+                    }
+                }
             }
 
             TonalButton {
@@ -961,7 +1051,7 @@ component PlanContent inherits VerticalLayout {
                     spacing: 8px;
 
                     if scene.has-image: Rectangle {
-                        height: self.width * 0.6667;
+                        height: self.width * (root.img-orientation == 1 ? 1.7778 : 0.5625);
                         background: Theme.primary-container;
 
                         Image {
@@ -1011,9 +1101,16 @@ component PlanContent inherits VerticalLayout {
             }
 
             if root.video-ready && !root.video-busy: FilledButton {
-                text: "Play video";
+                text: "Open video";
                 clicked => {
-                    root.play-requested();
+                    root.open-requested();
+                }
+            }
+
+            if root.video-ready && !root.video-busy: TonalButton {
+                text: "Share video";
+                clicked => {
+                    root.share-requested();
                 }
             }
 
@@ -1450,6 +1547,9 @@ export component AppWindow inherits Window {
     in-out property <bool> video-busy: false;
     in-out property <string> video-status: "";
     in-out property <bool> video-ready: false;
+    in-out property <int> img-orientation: 0;
+    in-out property <int> tts-voice: 0;
+    in-out property <int> image-source: 0;
     in-out property <[ProjectRow]> board;
     in-out property <bool> board-empty: true;
     in-out property <bool> library-editing: false;
@@ -1480,7 +1580,11 @@ export component AppWindow inherits Window {
     callback outline-all();
     callback narrate-video();
     callback compile-video();
-    callback play-video();
+    callback open-video();
+    callback share-video();
+    callback orientation-edited(int);
+    callback voice-edited(int);
+    callback image-source-edited(int);
     callback library-edit-toggled();
     callback toggle-select(string);
     callback select-all();
@@ -1728,6 +1832,9 @@ export component AppWindow inherits Window {
                         video-busy: root.video-busy;
                         video-status: root.video-status;
                         video-ready: root.video-ready;
+                        img-orientation <=> root.img-orientation;
+                        tts-voice <=> root.tts-voice;
+                        image-source <=> root.image-source;
                         all-done: root.outline-all-done;
                         title-edited(t) => {
                             root.plan-set-title(t);
@@ -1766,8 +1873,20 @@ export component AppWindow inherits Window {
                         compile-requested => {
                             root.compile-video();
                         }
-                        play-requested => {
-                            root.play-video();
+                        open-requested => {
+                            root.open-video();
+                        }
+                        share-requested => {
+                            root.share-video();
+                        }
+                        orientation-edited(i) => {
+                            root.orientation-edited(i);
+                        }
+                        voice-edited(i) => {
+                            root.voice-edited(i);
+                        }
+                        image-source-edited(i) => {
+                            root.image-source-edited(i);
                         }
                     }
                 }
@@ -1998,6 +2117,9 @@ export component AppWindow inherits Window {
                         video-busy: root.video-busy;
                         video-status: root.video-status;
                         video-ready: root.video-ready;
+                        img-orientation <=> root.img-orientation;
+                        tts-voice <=> root.tts-voice;
+                        image-source <=> root.image-source;
                         all-done: root.outline-all-done;
                         title-edited(t) => {
                             root.plan-set-title(t);
@@ -2036,8 +2158,20 @@ export component AppWindow inherits Window {
                         compile-requested => {
                             root.compile-video();
                         }
-                        play-requested => {
-                            root.play-video();
+                        open-requested => {
+                            root.open-video();
+                        }
+                        share-requested => {
+                            root.share-video();
+                        }
+                        orientation-edited(i) => {
+                            root.orientation-edited(i);
+                        }
+                        voice-edited(i) => {
+                            root.voice-edited(i);
+                        }
+                        image-source-edited(i) => {
+                            root.image-source-edited(i);
                         }
                     }
                 }

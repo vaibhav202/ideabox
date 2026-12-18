@@ -10,13 +10,16 @@
 //   -> { title, source, model }   (rewrites one title per instruction)
 // POST /plan    { topic, type, angle, mood, title, angleKind?, sourceTitle? }
 //   -> { hook, outline: string[], description, hashtags, source, model }
-// POST /scenes  { topic, title, hook, outline: string[] }
-//   -> { scenes: [{ narration, caption, imagePrompt }], source, model }
+// POST /scenes  { topic, title, hook, outline: string[], orientation? }
+//   -> { scenes: [{ narration, caption, imagePrompt, searchQuery }],
+//        source, model }
 //        Scene-by-scene script for a narrated explainer. imagePrompt is
-//        already style-locked server-side (flat vector, no text in image).
-// POST /tts     { text, voice? } -> audio/mpeg bytes
-// POST /image   { prompt, size? } -> image bytes (JPEG from the free
-//        provider, PNG from OpenAI)
+//        already style-locked server-side (flat vector, no text in image);
+//        searchQuery drives real-photo lookup in /image.
+// POST /tts     { text, voice?: "male"|"female"|named } -> audio/mpeg bytes
+// POST /image   { prompt, size?, source?: "photo"|"illustration", query? }
+//        -> image bytes. Photo mode searches Openverse (free, no key)
+//        first and falls back to generated illustrations.
 //        No key needed by default: Cloudflare Workers AI on this account
 //        (FLUX schnell images, Deepgram Aura speech), with Google
 //        Translate TTS / Pollinations as fallbacks. When the
@@ -463,16 +466,28 @@ async function handlePlan(env, body) {
 
 // Every illustration prompt gets this suffix server-side so frames share one
 // look regardless of what the script model writes: flat vector explainer
-// art in the app's violet family, wide 16:9 composition, and crucially no
-// text baked into the image (captions are composited later).
-const IMAGE_STYLE_SUFFIX =
-  " Flat vector explainer illustration, clean rounded shapes, deep violet and lavender palette with warm amber accents, soft shadows, wide 16:9 composition, no text, no letters, no words, no watermark, no people close-ups.";
+// art in the app's violet family, and crucially no text baked into the
+// image (captions are composited later). The composition phrase follows
+// the orientation the user picked (Workers AI FLUX ignores width/height
+// inputs, so the wording carries the aspect).
+const IMAGE_STYLE_BASE =
+  " Flat vector explainer illustration, clean rounded shapes, deep violet and lavender palette with warm amber accents, soft shadows,";
+function imageStyleSuffix(orientation) {
+  const composition =
+    orientation === "portrait" ? " vertical 9:16 composition," : " wide 16:9 composition,";
+  return (
+    IMAGE_STYLE_BASE +
+    composition +
+    " no text, no letters, no words, no watermark, no people close-ups."
+  );
+}
 
 const SCENES_PROMPT = `You write the scene-by-scene script for a short narrated explainer video (NotebookLM-style: illustrations + voice-over, one illustration per scene). Given the topic, chosen title, opening hook, and outline beats, respond with ONLY a JSON object (no markdown fences, no commentary) with exactly one key:
 - "scenes": 5 to 8 scenes in publish order. Each scene is an object with:
   - "narration": the spoken voice-over for this scene, 18-32 words, written to be read aloud. The first scene must speak the hook (adapted, not copied word-for-word if clumsy aloud). Later scenes follow the outline beats in order; the last scene lands the payoff and a gentle call to action. Plain sentences, no markdown, no stage directions like "[music]".
   - "caption": short on-screen text for this scene, at most 8 words.
-  - "imagePrompt": one vivid prompt describing the single illustration for this scene (subject, setting, mood). Describe the picture only — the visual style is appended separately, so do not repeat style words.`;
+  - "imagePrompt": one vivid prompt describing the single illustration for this scene (subject, setting, mood). Describe the picture only — the visual style is appended separately, so do not repeat style words.
+  - "searchQuery": 3-6 concrete keywords for finding a real photograph of this scene (nouns, people, places, objects — no style words, no abstract concepts like "mystery").`;
 
 const SCENES_SCHEMA = {
   type: "object",
@@ -487,8 +502,9 @@ const SCENES_SCHEMA = {
           narration: { type: "string" },
           caption: { type: "string" },
           imagePrompt: { type: "string" },
+          searchQuery: { type: "string" },
         },
-        required: ["narration", "caption", "imagePrompt"],
+        required: ["narration", "caption", "imagePrompt", "searchQuery"],
         additionalProperties: false,
       },
     },
@@ -505,11 +521,12 @@ async function handleScenes(env, body) {
     .map((s) => String(s || "").trim().slice(0, 160))
     .filter(Boolean)
     .slice(0, 8);
+  const orientation = body.orientation === "portrait" ? "portrait" : "landscape";
   if (!topic || !title) return json({ error: "topic_and_title_required" }, 400);
   if (!env.GROQ_API_KEY) return json({ error: "server_misconfigured" }, 503);
 
   const cacheKey =
-    `scenes:v1:${title.toLowerCase()}:${outline.join("|").toLowerCase().slice(0, 200)}`;
+    `scenes:v2:${orientation}:${title.toLowerCase()}:${outline.join("|").toLowerCase().slice(0, 200)}`;
   if (env.CACHE) {
     const hit = await env.CACHE.get(cacheKey, { type: "json" });
     if (hit) return json({ ...hit, source: "cache" });
@@ -525,14 +542,22 @@ async function handleScenes(env, body) {
   if (errorResponse) return errorResponse;
 
   const clean = (v, max) => String(v || "").trim().slice(0, max);
+  const suffix = imageStyleSuffix(orientation);
   const scenes = (Array.isArray(parsed.scenes) ? parsed.scenes : [])
     .map((s) => {
       const narration = clean(s.narration, 800);
       const caption = clean(s.caption, 80);
       let imagePrompt = clean(s.imagePrompt, 500);
       if (!narration || !imagePrompt) return null;
-      if (!imagePrompt.includes(IMAGE_STYLE_SUFFIX)) imagePrompt += IMAGE_STYLE_SUFFIX;
-      return { narration, caption, imagePrompt };
+      if (!imagePrompt.includes("Flat vector explainer illustration")) {
+        imagePrompt += suffix;
+      }
+      // Fall back to the first words of the illustration prompt when the
+      // model omits a usable photo query (e.g. older cached payloads).
+      const searchQuery =
+        clean(s.searchQuery, 80) ||
+        imagePrompt.replace(/flat vector explainer illustration.*/i, "").trim().slice(0, 80);
+      return { narration, caption, imagePrompt, searchQuery };
     })
     .filter(Boolean)
     .slice(0, 8);
@@ -590,10 +615,20 @@ function chunkText(text, max = 180) {
 async function handleTts(env, body) {
   const text = String(body.text || "").trim().slice(0, 2000);
   if (!text) return json({ error: "text_required" }, 400);
+  // The app sends voice as "male"/"female"; named OpenAI voices still work.
+  const gender =
+    body.voice === "female" ? "female" : body.voice === "male" ? "male" : null;
 
   // Preferred path when a key exists: OpenAI neural voices.
   if (env.OPENAI_API_KEY) {
-    const voice = TTS_VOICES.includes(body.voice) ? body.voice : "alloy";
+    const voice =
+      gender === "female"
+        ? "nova"
+        : gender === "male"
+          ? "onyx"
+          : TTS_VOICES.includes(body.voice)
+            ? body.voice
+            : "alloy";
     const model = env.OPENAI_TTS_MODEL || "gpt-4o-mini-tts";
     const upstream = await fetch("https://api.openai.com/v1/audio/speech", {
       method: "POST",
@@ -611,15 +646,24 @@ async function handleTts(env, body) {
   }
 
   // Workers AI (no key; runs on this Cloudflare account): Deepgram Aura.
+  // Aura-2 takes named speakers (Thalia is female); Aura-1's default voice
+  // is male. A rejected speaker falls through to the Google path below.
   if (env.AI) {
     try {
-      const bytes = await aiRunBytes(env, "@cf/deepgram/aura-1", { text });
+      const bytes =
+        gender === "female"
+          ? await aiRunBytes(env, "@cf/deepgram/aura-2-en", {
+              text,
+              speaker: "aura-2-thalia-en",
+            })
+          : await aiRunBytes(env, "@cf/deepgram/aura-1", { text });
       if (bytes?.length) return binaryResponse(bytes, "audio/mpeg");
     } catch {}
   }
 
-  // Free path: Google Translate TTS, chunked. The voice parameter does not
-  // apply here (single default voice).
+  // Free path: Google Translate TTS, chunked. Single default voice (the
+  // female-leaning Google voice), so a male request that reaches this path
+  // still comes back in that voice rather than failing.
   try {
     const parts = [];
     let total = 0;
@@ -657,11 +701,167 @@ function base64ToBytes(b64) {
   return bytes;
 }
 
+async function fetchWithTimeout(url, timeoutMs, headers = {}) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { headers, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// Real-photo mode: Openverse (free, no key) searches CC-licensed images
+// from Flickr/Wikimedia/etc. Picks the first large-enough JPEG/PNG whose
+// orientation matches the requested size; the app center-crops exact
+// aspect after download (PNG/JPEG only — the Rust `image` crate has no
+// WebP decoder compiled in). Returns a Response or null (caller falls
+// back to generated illustrations).
+// Wikimedia Commons search: no key needed, hotlinkable images via the
+// imageinfo API. Candidates use 1600px thumbnails (thumburl) rather than
+// originals: far smaller downloads, and Wikimedia thumbs have EXIF
+// orientation already applied (bare originals come back sideways when
+// the camera stored them rotated). Returns [{ url, width, height }] in
+// relevance order. Search intermittently answers a 200 "too busy" error
+// payload, so retry twice before giving up on the query.
+async function fetchCommonsCandidates(q) {
+  const api =
+    `https://commons.wikimedia.org/w/api.php?action=query&generator=search` +
+    `&gsrsearch=${encodeURIComponent(q + " filetype:bitmap")}` +
+    `&gsrnamespace=6&gsrlimit=20&prop=imageinfo&iiprop=url%7Csize%7Cmime&iiurlwidth=1600&format=json`;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const resp = await fetchWithTimeout(api, 15_000, {
+        "User-Agent": "IdeaBox/1.0 (https://github.com/vaibhav202/ideabox; narrated-explainer photos)",
+      });
+      if (!resp.ok) throw new Error(`commons ${resp.status}`);
+      const data = await resp.json();
+      if (data.error) throw new Error(`commons: ${data.error.code || "error"}`);
+      const pages = Object.values(data.query?.pages || {}).sort(
+        (a, b) => (a.index || 0) - (b.index || 0)
+      );
+      return pages
+        .map((p) => p.imageinfo?.[0])
+        .filter(Boolean)
+        .filter(
+          (i) =>
+            (i.thumburl || i.url) &&
+            Number(i.thumbwidth || i.width) >= 600 &&
+            Number(i.thumbheight || i.height) >= 400 &&
+            (i.mime === "image/jpeg" || i.mime === "image/png")
+        )
+        .map((i) => ({
+          url: i.thumburl || i.url,
+          width: Number(i.thumbwidth || i.width),
+          height: Number(i.thumbheight || i.height),
+        }));
+    } catch {
+      if (attempt < 2) await new Promise((r) => setTimeout(r, 700));
+    }
+  }
+  return [];
+}
+
+async function fetchOpenversePhoto(query, size) {
+  // Openverse treats the query as a phrase: comma-separated keyword lists
+  // ("cast iron skillet, rusty pan, …") return zero results, so normalize
+  // commas to spaces and progressively shorten on empty results.
+  const words = String(query || "")
+    .replace(/[,\u2014|]+/g, " ")
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 120);
+  if (!words.length) return null;
+  const wantPortrait = size === "1024x1536";
+  // Attempt order: full keyword list, then the first comma segment as its
+  // own phrase (the most distinctive noun phrase — "cast iron skillet"
+  // finds actual skillets where bare "cast iron" finds brackets), then
+  // progressively shorter prefixes.
+  const firstSegment = String(query || "")
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean)[0];
+  const attempts = [
+    words.join(" "),
+    firstSegment,
+    words.slice(0, 3).join(" "),
+    words.slice(0, 2).join(" "),
+  ].filter((q, i, arr) => q && arr.indexOf(q) === i);
+  let usable = [];
+  for (const q of attempts) {
+    // Primary: Wikimedia Commons (no key, generous limits, hotlinkable).
+    usable = await fetchCommonsCandidates(q);
+    if (usable.length) break;
+    // Secondary: Openverse. Its anonymous tier answers 429 from
+    // Cloudflare's shared egress IPs, so this is best-effort only.
+    const searchUrl =
+      `https://api.openverse.org/v1/images/?q=${encodeURIComponent(q)}` +
+      `&license_type=all&size=large&page_size=15`;
+    try {
+      const resp = await fetchWithTimeout(searchUrl, 15_000, {
+        "User-Agent": "IdeaBox/1.0 (narrated-explainer image search)",
+      });
+      if (!resp.ok) continue;
+      const data = await resp.json();
+      usable = (Array.isArray(data.results) ? data.results : []).filter((r) => {
+        const w = Number(r.width) || 0;
+        const h = Number(r.height) || 0;
+        return w >= 600 && h >= 400;
+      });
+      if (usable.length) break;
+    } catch {
+      continue;
+    }
+  }
+  if (!usable.length) return null;
+  usable = usable.filter((r) => {
+    const url = String(r.url || "");
+    return url && !/\.(gif|webp|svg|avif)(\?.*)?$/i.test(url);
+  });
+  if (!usable.length) return null;
+  // Prefer sources already near the target aspect (less center-crop loss),
+  // then anything oriented the right way, then the rest.
+  const ratio = (r) => {
+    const w = Number(r.width) || 1;
+    const h = Number(r.height) || 1;
+    return wantPortrait ? h / w : w / h;
+  };
+  const results = [
+    ...usable.filter((r) => ratio(r) >= 1.3),
+    ...usable.filter((r) => ratio(r) >= 1.0 && ratio(r) < 1.3),
+    ...usable.filter((r) => ratio(r) < 1.0),
+  ];
+  for (const candidate of results.slice(0, 4)) {
+    try {
+      const img = await fetchWithTimeout(candidate.url, 20_000, {
+        "User-Agent": "IdeaBox/1.0 (narrated-explainer image search)",
+      });
+      if (!img.ok) continue;
+      const contentType = img.headers.get("Content-Type") || "";
+      if (contentType !== "image/jpeg" && contentType !== "image/png") continue;
+      return binaryResponse(await img.arrayBuffer(), contentType);
+    } catch {
+      continue;
+    }
+  }
+  return null;
+}
+
 async function handleImage(env, body) {
   let prompt = String(body.prompt || "").trim().slice(0, 1000);
   if (!prompt) return json({ error: "prompt_required" }, 400);
-  if (!prompt.includes(IMAGE_STYLE_SUFFIX)) prompt += IMAGE_STYLE_SUFFIX;
   const size = IMAGE_SIZES.includes(body.size) ? body.size : "1536x1024";
+  const orientation = size === "1024x1536" ? "portrait" : "landscape";
+  if (!prompt.includes("Flat vector explainer illustration")) {
+    prompt += imageStyleSuffix(orientation);
+  }
+
+  // Photo mode first when the user picked real photos; AI generation is
+  // the fallback when search finds nothing usable.
+  if (body.source === "photo") {
+    const photo = await fetchOpenversePhoto(body.query || prompt, size);
+    if (photo) return photo;
+  }
 
   // Preferred path when a key exists: OpenAI images.
   if (env.OPENAI_API_KEY) {

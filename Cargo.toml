@@ -50,12 +50,5 @@ value = "idea_machine"
 actions = ["android.intent.action.MAIN"]
 categories = ["android.intent.category.LAUNCHER"]
 
-[[package.metadata.android.application.activity]]
-name = "com.ideabox.PlayerActivity"
-label = "IdeaBox"
-exported = false
-orientation = "sensorLandscape"
-config_changes = "orientation|screenSize|keyboardHidden"
-
 [[package.metadata.android.uses_permission]]
 name = "android.permission.INTERNET"

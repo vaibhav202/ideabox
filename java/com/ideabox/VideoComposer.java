@@ -1,8 +1,11 @@
 package com.ideabox;
 
+import android.content.ContentUris;
 import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
+import android.database.Cursor;
+import android.provider.BaseColumns;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.media.MediaCodec;
@@ -44,8 +47,10 @@ public class VideoComposer {
     public static volatile int progressPercent = 0;
     public static volatile String progressLabel = "";
 
-    private static final int WIDTH = 1280;
-    private static final int HEIGHT = 720;
+    // Frame size, set per compose() from the user's orientation choice
+    // (1280x720 landscape / 720x1280 portrait).
+    private static int WIDTH = 1280;
+    private static int HEIGHT = 720;
     private static final int FPS = 24;
     private static final long FRAME_US = 1_000_000L / FPS;
     private static final int BIT_RATE = 2_500_000;
@@ -74,34 +79,114 @@ public class VideoComposer {
 
     /** JNI-friendly entry point: errors come back as "ERROR: …" strings
      *  instead of Java exceptions crossing the bridge. */
-    public static String composeSafe(Context context, String mediaDirPath, String outputPath) {
+    public static String composeSafe(Context context, String mediaDirPath, String outputPath,
+                                     String orientation) {
         try {
-            return compose(context, mediaDirPath, outputPath);
+            return compose(context, mediaDirPath, outputPath, orientation);
         } catch (Throwable t) {
             return "ERROR: " + t.toString();
         }
     }
 
-    /** Opens the in-app player for a compiled private MP4.
-     *  Returns "OK" or "ERROR: …" for the JNI bridge. */
-    public static String playVideoSafe(Context context, String videoPath) {
+    /** Finds the newest exported copy in Movies/IdeaBox by display name. */
+    private static Uri findVideoUri(Context context, String displayName) {
+        Cursor cursor = null;
         try {
-            File file = new File(videoPath);
-            if (!file.isFile() || file.length() == 0) {
-                return "ERROR: compiled video not found";
+            cursor = context.getContentResolver().query(
+                    MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
+                    new String[]{BaseColumns._ID},
+                    MediaStore.Video.Media.DISPLAY_NAME + "=?",
+                    new String[]{displayName},
+                    MediaStore.Video.Media.DATE_ADDED + " DESC");
+            if (cursor != null && cursor.moveToFirst()) {
+                long id = cursor.getLong(0);
+                return ContentUris.withAppendedId(
+                        MediaStore.Video.Media.EXTERNAL_CONTENT_URI, id);
             }
-            Intent intent = new Intent(context, PlayerActivity.class);
-            intent.putExtra(PlayerActivity.EXTRA_VIDEO_PATH, file.getAbsolutePath());
-            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-            context.startActivity(intent);
+        } catch (Exception ignored) {
+        } finally {
+            if (cursor != null) cursor.close();
+        }
+        return null;
+    }
+
+    /** Opens the compiled video in an external app. Prefers the system
+     *  Files app when it resolves for video/*, otherwise shows the system
+     *  chooser so the user picks. Returns "OK" or "ERROR: …". */
+    public static String openVideoSafe(Context context, String displayName) {
+        try {
+            Uri uri = findVideoUri(context, displayName);
+            if (uri == null) return "ERROR: compiled video not found in Movies/IdeaBox";
+            Intent view = new Intent(Intent.ACTION_VIEW);
+            view.setDataAndType(uri, "video/mp4");
+            view.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
+                    | Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            // Try the system Files app first. Deliberately start rather
+            // than resolveActivity: package-visibility rules (Android 11+)
+            // hide other apps from queries without a <queries> manifest
+            // entry, while starting still works when the handler exists.
+            String[] filesPackages = {
+                    "com.google.android.apps.nbu.files", // Files by Google (current)
+                    "com.google.android.apps.nmonster",  // Files by Google (legacy)
+                    "com.sec.android.app.myfiles",       // Samsung My Files
+                    "com.android.documentsui",           // AOSP Files
+            };
+            boolean direct = false;
+            for (String pkg : filesPackages) {
+                try {
+                    Intent targeted = new Intent(Intent.ACTION_VIEW);
+                    targeted.setDataAndType(uri, "video/mp4");
+                    targeted.setPackage(pkg);
+                    targeted.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
+                            | Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                    context.startActivity(targeted);
+                    direct = true;
+                    break;
+                } catch (Exception ignored) {
+                    // try the next Files app / the chooser below
+                }
+            }
+            if (!direct) {
+                Intent chooser = Intent.createChooser(view, "Open with");
+                chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
+                        | Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                context.startActivity(chooser);
+            }
             return "OK";
         } catch (Throwable t) {
             return "ERROR: " + t.toString();
         }
     }
 
-    public static String compose(Context context, String mediaDirPath, String outputPath)
-            throws Exception {
+    /** Shares the compiled video via the system share sheet.
+     *  Returns "OK" or "ERROR: …". */
+    public static String shareVideoSafe(Context context, String displayName) {
+        try {
+            Uri uri = findVideoUri(context, displayName);
+            if (uri == null) return "ERROR: compiled video not found in Movies/IdeaBox";
+            Intent send = new Intent(Intent.ACTION_SEND);
+            send.setType("video/mp4");
+            send.putExtra(Intent.EXTRA_STREAM, uri);
+            send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            Intent chooser = Intent.createChooser(send, "Share video");
+            chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
+                    | Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            context.startActivity(chooser);
+            return "OK";
+        } catch (Throwable t) {
+            return "ERROR: " + t.toString();
+        }
+    }
+
+    public static String compose(Context context, String mediaDirPath, String outputPath,
+                                 String orientation) throws Exception {
+        if ("portrait".equals(orientation)) {
+            WIDTH = 720;
+            HEIGHT = 1280;
+        } else {
+            WIDTH = 1280;
+            HEIGHT = 720;
+        }
         progressPercent = 0;
         progressLabel = "Preparing scenes…";
         File mediaDir = new File(mediaDirPath);

@@ -64,15 +64,18 @@ Response:
 
 ```json
 { "topic": "…", "title": "…chosen idea…",
-  "hook": "…opening hook…", "outline": ["…beat 1…", "…beat 2…"] }
+  "hook": "…opening hook…", "outline": ["…beat 1…", "…beat 2…"],
+  "orientation": "landscape" }
 ```
 
-Response: `{ "scenes": [{ "narration": "…spoken line…", "caption": "…on-screen text…", "imagePrompt": "…" }], "source": "ai", "model": "…" }`.
+Response: `{ "scenes": [{ "narration": "…spoken line…", "caption": "…on-screen text…", "imagePrompt": "…", "searchQuery": "…" }], "source": "ai", "model": "…" }`.
 The Worker appends a fixed style suffix to every `imagePrompt` (flat vector
-explainer art, violet palette, no text in image) so frames share one look.
+explainer art, violet palette, no text in image; composition wording follows
+`orientation`) so frames share one look. `searchQuery` holds concrete keywords
+for finding a real photograph of the scene.
 
-`POST /tts` — `{ "text": "…", "voice": "alloy" }` → `audio/mpeg` bytes.
-`POST /image` — `{ "prompt": "…" }` → image bytes (JPEG or PNG).
+`POST /tts` — `{ "text": "…", "voice": "male"|"female"|"alloy" }` → `audio/mpeg` bytes.
+`POST /image` — `{ "prompt": "…", "size": "1536x1024"|"1024x1536", "source": "photo"|"illustration", "query": "…" }` → image bytes (JPEG or PNG). Photo mode searches Wikimedia Commons first (1600px thumbnails), then Openverse, then falls back to generated illustrations.
 
 No API key is required for either: by default they run on Cloudflare
 Workers AI on the same account (FLUX schnell for images, Deepgram Aura for

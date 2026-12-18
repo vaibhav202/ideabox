@@ -749,6 +749,9 @@ fn setup_window() -> AppWindow {
                 outline: outline.into_iter().map(|s| (s, false)).collect(),
                 description,
                 hashtags,
+                orientation: "landscape".into(),
+                voice: "female".into(),
+                image_source: "photo".into(),
                 updated_at: now_millis(),
             };
             {
@@ -1098,6 +1101,16 @@ fn setup_window() -> AppWindow {
                 }
             };
             let total = scenes.len();
+            // Clear assets from any previous script so a shorter new
+            // script (or a different file extension) cannot leave orphan
+            // scene files the composer would pick up later.
+            if let Ok(entries) = std::fs::read_dir(media_dir(&project.id)) {
+                for entry in entries.flatten() {
+                    if entry.file_name().to_string_lossy().starts_with("scene-") {
+                        let _ = std::fs::remove_file(entry.path());
+                    }
+                }
+            }
             let mut data: Vec<SceneData> = scenes
                 .iter()
                 .map(|sc| SceneData {
@@ -1115,10 +1128,17 @@ fn setup_window() -> AppWindow {
             let mut media_ready = true;
             let mut audio_done = 0usize;
             let mut image_done = 0usize;
+            let orientation = project_orientation(&project);
+            let voice = project_voice(&project);
+            let image_source = project_image_source(&project);
             for (i, sc) in scenes.iter().enumerate() {
                 let status = format!("Creating scene {} of {total}: voice + illustration…", i + 1);
                 report(status, data.clone(), true);
-                match fetch_media("/tts", serde_json::json!({ "text": sc.narration }), 60) {
+                match fetch_media(
+                    "/tts",
+                    serde_json::json!({ "text": sc.narration, "voice": voice }),
+                    60,
+                ) {
                     Ok(bytes) => {
                         save_media(&project.id, &format!("scene-{i}.mp3"), &bytes);
                         data[i].has_audio = true;
@@ -1132,11 +1152,20 @@ fn setup_window() -> AppWindow {
                 }
                 match fetch_media(
                     "/image",
-                    serde_json::json!({ "prompt": sc.image_prompt }),
+                    serde_json::json!({
+                        "prompt": sc.image_prompt,
+                        "query": sc.search_query,
+                        "source": image_source,
+                        "size": if orientation == "portrait" {
+                            "1024x1536"
+                        } else {
+                            "1536x1024"
+                        },
+                    }),
                     120,
                 ) {
                     Ok(bytes) => {
-                        data[i].image_rgba = decode_rgba(&bytes);
+                        data[i].image_rgba = decode_rgba(&bytes, orientation == "portrait");
                         // Providers return JPEG or PNG; name the file by
                         // magic bytes so later composition can sniff it.
                         let ext = if bytes.starts_with(&[0xff, 0xd8]) {
@@ -1161,7 +1190,7 @@ fn setup_window() -> AppWindow {
             }
             let final_status = if media_ready {
                 format!(
-                    "Ready: {audio_done}/{total} voices, {image_done}/{total} illustrations saved on this device"
+                    "Ready: {audio_done}/{total} voices, {image_done}/{total} images saved on this device"
                 )
             } else {
                 "Script ready — voice & illustrations aren't available from the server right now"
@@ -1241,8 +1270,9 @@ fn setup_window() -> AppWindow {
         let prior_output = std::fs::metadata(&output)
             .ok()
             .and_then(|m| m.modified().ok().map(|t| (m.len(), t)));
+        let orientation = project_orientation(&project);
         std::thread::spawn(move || {
-            let result = android_compose_video(&dir, &output);
+            let result = android_compose_video(&dir, &output, orientation);
             let output_ready = result.is_ok()
                 || match (prior_output, std::fs::metadata(&output)) {
                     (Some((len, modified)), Ok(m)) => {
@@ -1271,17 +1301,62 @@ fn setup_window() -> AppWindow {
         });
     });
 
-    // Play the compiled MP4 in the in-app player activity.
-    let weak_pv = ui.as_weak();
-    let current_pv = current_state.clone();
-    ui.on_play_video(move || {
-        let id = current_pv.lock().unwrap_or_else(|p| p.into_inner()).clone();
-        let (Some(id), Some(ui)) = (id, weak_pv.upgrade()) else {
+    // Narrated-explainer options, persisted on the current plan.
+    let projects_orient = projects_state.clone();
+    let current_orient = current_state.clone();
+    ui.on_orientation_edited(move |v| {
+        mutate_current(&projects_orient, &current_orient, |p| {
+            p.orientation = if v == 1 {
+                "portrait".into()
+            } else {
+                "landscape".into()
+            };
+        });
+    });
+    let projects_voice = projects_state.clone();
+    let current_voice = current_state.clone();
+    ui.on_voice_edited(move |v| {
+        mutate_current(&projects_voice, &current_voice, |p| {
+            p.voice = if v == 1 {
+                "male".into()
+            } else {
+                "female".into()
+            };
+        });
+    });
+    let projects_source = projects_state.clone();
+    let current_source = current_state.clone();
+    ui.on_image_source_edited(move |v| {
+        mutate_current(&projects_source, &current_source, |p| {
+            p.image_source = if v == 1 {
+                "illustration".into()
+            } else {
+                "photo".into()
+            };
+        });
+    });
+
+    // Open/share the exported MP4 (Movies/IdeaBox/ideabox-<plan id>.mp4).
+    let weak_ov = ui.as_weak();
+    let current_ov = current_state.clone();
+    ui.on_open_video(move || {
+        let id = current_ov.lock().unwrap_or_else(|p| p.into_inner()).clone();
+        let (Some(id), Some(ui)) = (id, weak_ov.upgrade()) else {
             return;
         };
-        let path = media_dir(&id).join("video.mp4");
-        if let Err(e) = android_play_video(&path) {
-            ui.set_video_status(format!("Could not play video: {e}").into());
+        if let Err(e) = android_open_video(&format!("ideabox-{id}.mp4")) {
+            ui.set_video_status(format!("Could not open video: {e}").into());
+        }
+    });
+    let weak_sv = ui.as_weak();
+    let current_sv = current_state.clone();
+    ui.on_share_video(move || {
+        let id = current_sv.lock().unwrap_or_else(|p| p.into_inner()).clone();
+        let (Some(id), Some(ui)) = (id, weak_sv.upgrade()) else {
+            return;
+        };
+        if let Err(e) = android_share_video(&format!("ideabox-{id}.mp4")) {
+            ui.set_video_status(format!("Could not share video: {e}").into());
         }
     });
 
@@ -1450,7 +1525,36 @@ struct Project {
     outline: Vec<(String, bool)>,
     description: String,
     hashtags: Vec<String>,
+    // Narrated-explainer options (empty in older stores -> defaults below).
+    #[serde(default)]
+    orientation: String,
+    #[serde(default)]
+    voice: String,
+    #[serde(default)]
+    image_source: String,
     updated_at: i64,
+}
+
+/// Normalized narrated-explainer options: landscape, female voice, and
+/// real photos are the defaults (including for pre-options stores).
+fn project_orientation(p: &Project) -> &'static str {
+    if p.orientation == "portrait" {
+        "portrait"
+    } else {
+        "landscape"
+    }
+}
+
+fn project_voice(p: &Project) -> &'static str {
+    if p.voice == "male" { "male" } else { "female" }
+}
+
+fn project_image_source(p: &Project) -> &'static str {
+    if p.image_source == "illustration" {
+        "illustration"
+    } else {
+        "photo"
+    }
 }
 
 static STORE_PATH: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
@@ -1663,7 +1767,7 @@ fn apply_plan(ui: &AppWindow, project: &Project) {
     ui.set_narration_busy(false);
     ui.set_narration_status("".into());
     ui.set_video_busy(false);
-    // Playback is Android-only (in-app player activity); on other targets
+    // Open/share is Android-only (system intents); on other targets
     // there is never a compiled video to offer.
     #[cfg(target_os = "android")]
     let compiled_ready = std::fs::metadata(media_dir(&project.id).join("video.mp4"))
@@ -1673,9 +1777,24 @@ fn apply_plan(ui: &AppWindow, project: &Project) {
     let compiled_ready = false;
     ui.set_video_ready(compiled_ready);
     ui.set_video_status(if compiled_ready {
-        "Video ready to play".into()
+        "Video ready".into()
     } else {
         "".into()
+    });
+    ui.set_img_orientation(if project_orientation(project) == "portrait" {
+        1
+    } else {
+        0
+    });
+    ui.set_tts_voice(if project_voice(project) == "male" {
+        1
+    } else {
+        0
+    });
+    ui.set_image_source(if project_image_source(project) == "illustration" {
+        1
+    } else {
+        0
     });
     ui.set_plan_id(project.id.clone().into());
     ui.set_plan_topic(project.topic.clone().into());
@@ -1810,6 +1929,8 @@ struct RemoteScene {
     caption: String,
     #[serde(default, rename = "imagePrompt")]
     image_prompt: String,
+    #[serde(default, rename = "searchQuery")]
+    search_query: String,
 }
 
 #[derive(Default, serde::Deserialize)]
@@ -1873,6 +1994,7 @@ fn fetch_scenes(project: &Project) -> Result<Vec<RemoteScene>, String> {
         "title": project.title,
         "hook": project.hook,
         "outline": outline,
+        "orientation": project_orientation(project),
     });
     let resp = ureq::post(&format!("{base}/scenes"))
         .timeout(std::time::Duration::from_secs(30))
@@ -1935,16 +2057,18 @@ fn save_media(plan_id: &str, name: &str, bytes: &[u8]) {
     let _ = std::fs::write(dir.join(name), bytes);
 }
 
-fn decode_rgba(bytes: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
+fn decode_rgba(bytes: &[u8], portrait: bool) -> Option<(u32, u32, Vec<u8>)> {
     let img = image::load_from_memory(bytes).ok()?.to_rgba8();
-    // Storyboard cards are 3:2; center-crop other aspect ratios (the free
-    // illustration provider returns square frames) instead of distorting.
+    // Center-crop to the chosen aspect (16:9 landscape / 9:16 portrait)
+    // instead of distorting; providers return square frames or photos in
+    // arbitrary aspects.
+    let (tw, th): (u32, u32) = if portrait { (9, 16) } else { (16, 9) };
     let (w, h) = (img.width(), img.height());
-    let cropped = if w.saturating_mul(2) > h.saturating_mul(3) && h > 0 {
-        let cw = h * 3 / 2;
+    let cropped = if w.saturating_mul(th) > h.saturating_mul(tw) && h > 0 {
+        let cw = h * tw / th;
         image::imageops::crop_imm(&img, (w - cw) / 2, 0, cw, h).to_image()
-    } else if h.saturating_mul(3) > w.saturating_mul(2) && w > 0 {
-        let ch = w * 2 / 3;
+    } else if h.saturating_mul(tw) > w.saturating_mul(th) && w > 0 {
+        let ch = w * th / tw;
         image::imageops::crop_imm(&img, 0, (h - ch) / 2, w, ch).to_image()
     } else {
         img
@@ -2248,6 +2372,7 @@ fn composer_progress() -> Option<(i32, String)> {
 fn android_compose_video(
     media_dir: &std::path::Path,
     output: &std::path::Path,
+    orientation: &str,
 ) -> Result<String, String> {
     let Some(&stored) = ANDROID_VM.get() else {
         return Err("Android runtime not ready".into());
@@ -2267,15 +2392,17 @@ fn android_compose_video(
         let out_s = env
             .new_string(output.to_string_lossy().as_ref())
             .map_err(|e| e.to_string())?;
+        let orient_s = env.new_string(orientation).map_err(|e| e.to_string())?;
         let value = env
             .call_static_method(
                 &class,
                 "composeSafe",
-                "(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;",
+                "(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;",
                 &[
                     jni::objects::JValue::Object(&context),
                     jni::objects::JValue::Object(&dir_s),
                     jni::objects::JValue::Object(&out_s),
+                    jni::objects::JValue::Object(&orient_s),
                 ],
             )
             .map_err(|e| {
@@ -2304,13 +2431,15 @@ fn android_compose_video(
 fn android_compose_video(
     _media_dir: &std::path::Path,
     _output: &std::path::Path,
+    _orientation: &str,
 ) -> Result<String, String> {
     Err("Video compile runs in the Android app".into())
 }
 
-/// Opens the in-app player activity for a compiled private MP4.
+/// Runs a VideoComposer open/share action for an exported display name
+/// (e.g. "ideabox-<plan id>.mp4" in Movies/IdeaBox).
 #[cfg(target_os = "android")]
-fn android_play_video(video_path: &std::path::Path) -> Result<(), String> {
+fn android_video_action(method: &str, display_name: &str) -> Result<(), String> {
     let Some(&stored) = ANDROID_VM.get() else {
         return Err("Android runtime not ready".into());
     };
@@ -2323,22 +2452,20 @@ fn android_play_video(video_path: &std::path::Path) -> Result<(), String> {
     let _ = env.exception_clear();
     let run = (|| -> Result<(), String> {
         let (class, context) = load_composer_class(env).ok_or("composer class not found")?;
-        let path_s = env
-            .new_string(video_path.to_string_lossy().as_ref())
-            .map_err(|e| e.to_string())?;
+        let name_s = env.new_string(display_name).map_err(|e| e.to_string())?;
         let value = env
             .call_static_method(
                 &class,
-                "playVideoSafe",
+                method,
                 "(Landroid/content/Context;Ljava/lang/String;)Ljava/lang/String;",
                 &[
                     jni::objects::JValue::Object(&context),
-                    jni::objects::JValue::Object(&path_s),
+                    jni::objects::JValue::Object(&name_s),
                 ],
             )
             .map_err(|e| {
                 let _ = env.exception_clear();
-                format!("player call failed: {e:?}")
+                format!("video action call failed: {e:?}")
             })?;
         let obj = value.l().map_err(|e| e.to_string())?;
         let jstring = unsafe { jni::objects::JString::from_raw(obj.as_raw()) };
@@ -2358,9 +2485,24 @@ fn android_play_video(video_path: &std::path::Path) -> Result<(), String> {
     run
 }
 
+#[cfg(target_os = "android")]
+fn android_open_video(display_name: &str) -> Result<(), String> {
+    android_video_action("openVideoSafe", display_name)
+}
+
+#[cfg(target_os = "android")]
+fn android_share_video(display_name: &str) -> Result<(), String> {
+    android_video_action("shareVideoSafe", display_name)
+}
+
 #[cfg(not(target_os = "android"))]
-fn android_play_video(_video_path: &std::path::Path) -> Result<(), String> {
-    Err("Video playback runs in the Android app".into())
+fn android_open_video(_display_name: &str) -> Result<(), String> {
+    Err("Opening videos runs in the Android app".into())
+}
+
+#[cfg(not(target_os = "android"))]
+fn android_share_video(_display_name: &str) -> Result<(), String> {
+    Err("Sharing videos runs in the Android app".into())
 }
 
 /// Copies text to the system clipboard. Android uses the app's
