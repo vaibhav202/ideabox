@@ -2881,7 +2881,9 @@ fn android_compose_video(
     run
 }
 
-/// Finds an ffmpeg binary: $IDEABOX_FFMPEG, else the first `ffmpeg` on PATH.
+/// Finds an ffmpeg binary, in order: $IDEABOX_FFMPEG, next to the
+/// executable (bundled builds ship it there), inside an AppImage
+/// ($APPDIR), then the first `ffmpeg` on PATH.
 fn find_ffmpeg() -> Option<std::path::PathBuf> {
     if let Ok(explicit) = std::env::var("IDEABOX_FFMPEG") {
         let path = std::path::PathBuf::from(&explicit);
@@ -2889,9 +2891,25 @@ fn find_ffmpeg() -> Option<std::path::PathBuf> {
             return Some(path);
         }
     }
+    let exe_name = if cfg!(windows) { "ffmpeg.exe" } else { "ffmpeg" };
+    let mut candidates: Vec<std::path::PathBuf> = Vec::new();
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            candidates.push(dir.join(exe_name));
+            candidates.push(dir.join("lib").join("ideabox").join(exe_name));
+        }
+    }
+    if let Ok(appdir) = std::env::var("APPDIR") {
+        let root = std::path::PathBuf::from(appdir);
+        candidates.push(root.join(exe_name));
+        candidates.push(root.join("usr").join("bin").join(exe_name));
+    }
+    if let Some(found) = candidates.into_iter().find(|p| p.is_file()) {
+        return Some(found);
+    }
     let path_var = std::env::var_os("PATH")?;
     std::env::split_paths(&path_var)
-        .map(|dir| dir.join("ffmpeg"))
+        .map(|dir| dir.join(exe_name))
         .find(|candidate| candidate.is_file())
 }
 

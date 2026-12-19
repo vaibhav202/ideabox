@@ -6,3 +6,8 @@
 .agents/
 opencode.json
 skills-lock.json
+
+# Desktop packaging artifacts (scripts/build-appimage.sh, CI)
+dist/
+tools/
+*.AppImage

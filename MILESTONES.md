@@ -539,3 +539,8 @@ Following "IdeaBox video studio agent prompt.md". Host verification tooling: sta
 ## 2026-12-19 — M8.13: Dynamic GridLayout for wide ideas (no hardcoded widths)
 
 - Replaced the hand-computed column width `(root.width - 576px) / 2` with Slint's own `GridLayout`: cards are placed by computed col/row (`mod(idx,2)` / `floor(idx/2)`) and the layout distributes the available width equally. The wide branch is back to the standard `content-width: self.width` ScrollView pattern; no arithmetic on window size or panel widths remains in the ideas layout. Two columns only at width >= 1150 (tablet widths keep the single column). Verified at 1920x1080: equal columns fill the pane with matching margins, vertical scrollbar only, no horizontal overflow.
+
+## 2026-12-19 — M8.14: Bundled ffmpeg for desktop builds (AppImage + Windows exe)
+
+- Desktop video composition needs ffmpeg; it is now supplied with the build instead of required on the system. `find_ffmpeg` searches, in order: $IDEABOX_FFMPEG, next to the executable (and `lib/ideabox/` under it), inside an AppImage (`$APPDIR`), then PATH. The error message when nothing is found says to install ffmpeg or set `IDEABOX_FFMPEG`.
+- `scripts/build-appimage.sh` builds the release binary and packs it with a static ffmpeg into `dist/IdeaBox-<version>-x86_64.AppImage` (verified: extracted AppImage starts and stays in its event loop). `.github/workflows/desktop-builds.yml` produces the same AppImage plus a Windows zip (`ideabox.exe` + `ffmpeg.exe`) on manual dispatch or `v*` tags. Local build outputs (`dist/`, `tools/`) are gitignored; no binaries are committed.
