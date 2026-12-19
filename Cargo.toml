@@ -31,12 +31,15 @@ crate-type = ["cdylib", "rlib"]
 [package.metadata.android]
 package = "com.ideabox.app"
 build_targets = ["aarch64-linux-android"]
+# Android resources: launcher icon (mipmaps + adaptive icon).
+resources = "android-res"
 # Java sources compiled by cargo-apk2 into the APK (VideoComposer uses
 # android.media MediaCodec/MediaMuxer for on-device video composition).
 java_sources = "java"
 
 [package.metadata.android.application]
 label = "IdeaBox"
+icon = "@mipmap/ic_launcher"
 theme = "@android:style/Theme.DeviceDefault.NoActionBar"
 
 [[package.metadata.android.application.activity]]
