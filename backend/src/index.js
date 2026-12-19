@@ -806,14 +806,21 @@ async function handleImage(env, body) {
     }
   }
   let lastAiError = "";
+  let quotaExhausted = false;
   if (env.AI) {
     try {
       // The model rejects width/height/seed inputs (schema error 5006);
       // the prompt's framing wording carries the aspect, and consistency
       // comes from repeating the visual language in every prompt.
+      // FLUX_STEPS (dashboard var) trades quality for quota: 8 steps costs
+      // ~96 Neurons/image, 4 steps ~58 (roughly half the daily burn).
+      const parsedSteps = parseInt(env.FLUX_STEPS || "8", 10);
+      const steps = Number.isFinite(parsedSteps)
+        ? Math.min(8, Math.max(1, parsedSteps))
+        : 8;
       const bytes = await aiRunBytes(env, "@cf/black-forest-labs/flux-1-schnell", {
         prompt,
-        steps: 8,
+        steps,
       });
       if (bytes?.length) {
         if (env.CACHE) {
@@ -825,10 +832,11 @@ async function handleImage(env, body) {
       }
     } catch (e) {
       lastAiError = String(e?.message || e).slice(0, 300);
-      // Daily free allocation exhausted: fail fast with a distinct code
-      // instead of falling through to slow fallbacks for every shot.
+      // Daily free allocation exhausted: still try the free Pollinations
+      // fallback below, but remember to report ai_quota if it also fails
+      // (instead of a generic upstream error) and to fail fast next time.
       if (/free allocation|neurons/i.test(lastAiError)) {
-        return json({ error: "ai_quota" }, 503);
+        quotaExhausted = true;
       }
     }
   }
@@ -846,27 +854,31 @@ async function handleImage(env, body) {
   const url =
     `https://image.pollinations.ai/prompt/${encodeURIComponent(prompt)}` +
     `?width=${width}&height=${height}&model=flux&nologo=true&seed=${seed % 100000}`;
-  let upstream;
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 20_000);
-  try {
-    upstream = await fetch(url, {
-      headers: { "User-Agent": "Mozilla/5.0 (X11; Linux x86_64)" },
-      signal: controller.signal,
-    });
-  } catch {
-    return json({ error: "image_upstream", status: 0, detail: lastAiError }, 502);
-  } finally {
-    clearTimeout(timer);
+  // Two attempts: Pollinations intermittently 402s from datacenter egress,
+  // and a short pause often clears it.
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 20_000);
+    try {
+      const upstream = await fetch(url, {
+        headers: { "User-Agent": "Mozilla/5.0 (X11; Linux x86_64)" },
+        signal: controller.signal,
+      });
+      if (upstream.ok) {
+        const contentType = upstream.headers.get("Content-Type") || "image/jpeg";
+        if (contentType.startsWith("image/")) {
+          return binaryResponse(await upstream.arrayBuffer(), contentType);
+        }
+      }
+    } catch {
+      // fall through to retry / final error below
+    } finally {
+      clearTimeout(timer);
+    }
+    if (attempt === 0) await new Promise((r) => setTimeout(r, 800));
   }
-  if (!upstream.ok) {
-    return json({ error: "image_upstream", status: upstream.status, detail: lastAiError }, 502);
-  }
-  const contentType = upstream.headers.get("Content-Type") || "image/jpeg";
-  if (!contentType.startsWith("image/")) {
-    return json({ error: "image_upstream", status: 502, detail: lastAiError || contentType }, 502);
-  }
-  return binaryResponse(await upstream.arrayBuffer(), contentType);
+  if (quotaExhausted) return json({ error: "ai_quota" }, 503);
+  return json({ error: "image_upstream", status: 502, detail: lastAiError }, 502);
 }
 
 // Workers AI image/speech models return a byte stream; normalize to bytes.

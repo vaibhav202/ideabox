@@ -544,3 +544,8 @@ Following "IdeaBox video studio agent prompt.md". Host verification tooling: sta
 
 - Desktop video composition needs ffmpeg; it is now supplied with the build instead of required on the system. `find_ffmpeg` searches, in order: $IDEABOX_FFMPEG, next to the executable (and `lib/ideabox/` under it), inside an AppImage (`$APPDIR`), then PATH. The error message when nothing is found says to install ffmpeg or set `IDEABOX_FFMPEG`.
 - `scripts/build-appimage.sh` builds the release binary and packs it with a static ffmpeg into `dist/IdeaBox-<version>-x86_64.AppImage` (verified: extracted AppImage starts and stays in its event loop). `.github/workflows/desktop-builds.yml` produces the same AppImage plus a Windows zip (`ideabox.exe` + `ffmpeg.exe`) on manual dispatch or `v*` tags. Local build outputs (`dist/`, `tools/`) are gitignored; no binaries are committed.
+
+## 2026-12-19 — M8.15: Pollinations fallback on quota exhaustion + FLUX_STEPS knob
+
+- When the Workers AI daily allocation is used up, /image now tries the free Pollinations fallback (two attempts, 20 s timeout each) before reporting `ai_quota`, instead of failing every shot immediately (M8.6 behaviour) or hanging (pre-M8.6). Pollinations intermittently answers 402 from Cloudflare egress IPs, so this is best-effort.
+- FLUX steps are now tunable via the `FLUX_STEPS` dashboard variable (default 8): 4 steps roughly halves the Neuron cost per image (~58 vs ~96), doubling the free daily image count at some quality cost.
