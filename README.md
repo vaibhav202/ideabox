@@ -116,6 +116,8 @@ Optional: bind a KV namespace as `CACHE` to cache generations per topic for 7 da
 
 **Quality is variable and quota-bound.** Shot imagery comes from AI image generation when the free Workers AI quota allows, then flat-vector SVG illustrations rasterized on-device, then relevance-gated Wikimedia photos. An off-topic shot is left empty rather than filled with a wrong image, and any shot can be regenerated. Narration quality depends on the reachable text-to-speech provider — on the free tier it can fall back to a single robotic voice, and a requested male voice isn't guaranteed on that fallback. Background music is off by default (an optional quiet bed exists).
 
+**Expect rough edges: the models are free, not frontier.** Every AI step runs on free-tier open-weight models (GPT-OSS/Qwen for text and SVG, FLUX schnell for images, Deepgram Aura for speech) rather than frontier models. Ideas can be generic, SVG illustrations can be crude or miss the scene, photo fallbacks can be loosely related, and narration can sound flat. Anything weak can be regenerated, but treat the output as a demo-quality draft, not studio polish.
+
 **Rendering is local.** Video is composed on the device (Android MediaCodec/MediaMuxer, desktop ffmpeg), so a full storyboard + render takes a few minutes on a phone and the app must stay open while it runs.
 
 ## Status
