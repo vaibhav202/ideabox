@@ -573,7 +573,6 @@ component IdeaGrid inherits VerticalLayout {
     in property <[IdeaPair]> pairs;
     in property <int> selected: 0;
     in property <bool> wide: false;
-    in property <length> column-width: 300px;
     callback picked(int);
 
     spacing: 12px;
@@ -595,42 +594,20 @@ component IdeaGrid inherits VerticalLayout {
         }
     }
 
-    if root.wide && root.pairs.length > 0: VerticalLayout {
+    if root.wide && root.pairs.length > 0: GridLayout {
         spacing: 16px;
 
-        for pair[row] in root.pairs: HorizontalLayout {
-            spacing: 16px;
-
-            VideoCard {
-                width: root.column-width;
-                thumb: pair.left.thumbnail;
-                kind: pair.left.angle;
-                title: pair.left.title;
-                reason: pair.left.reason;
-                meta: pair.left.reference;
-                selected: root.selected == row * 2;
-                clicked => {
-                    root.picked(row * 2);
-                }
-            }
-
-            if pair.has-right: VideoCard {
-                width: root.column-width;
-                thumb: pair.right.thumbnail;
-                kind: pair.right.angle;
-                title: pair.right.title;
-                reason: pair.right.reason;
-                meta: pair.right.reference;
-                selected: root.selected == row * 2 + 1;
-                clicked => {
-                    root.picked(row * 2 + 1);
-                }
-            }
-
-            // Keep a lone last card at column width instead of stretching.
-            if !pair.has-right: Rectangle {
-                width: root.column-width;
-                background: transparent;
+        for idea[idx] in root.ideas: VideoCard {
+            col: Math.mod(idx, 2);
+            row: Math.floor(idx / 2);
+            thumb: idea.thumbnail;
+            kind: idea.angle;
+            title: idea.title;
+            reason: idea.reason;
+            meta: idea.reference;
+            selected: root.selected == idx;
+            clicked => {
+                root.picked(idx);
             }
         }
     }
@@ -641,7 +618,6 @@ component AnglesContent inherits VerticalLayout {
     in-out property <int> angle-sel: 0;
     in property <bool> loading: false;
     in property <bool> wide: false;
-    in property <length> column-width: 300px;
     in property <[IdeaPair]> pairs;
     in property <bool> nudge-busy: false;
     in property <[IdeaRow]> ideas;
@@ -707,7 +683,6 @@ component AnglesContent inherits VerticalLayout {
     IdeaGrid {
         ideas: root.ideas;
         pairs: root.pairs;
-        column-width: root.column-width;
         selected: root.angle-sel;
         wide: root.wide;
         picked(idx) => {
@@ -2407,7 +2382,7 @@ export component AppWindow inherits Window {
                 }
 
                 if root.show-plan: ScrollView {
-                    content-width: root.width - 488px;
+                    content-width: self.width;
                     horizontal-stretch: 1;
                     vertical-stretch: 1;
 
@@ -2529,7 +2504,7 @@ export component AppWindow inherits Window {
                 if root.show-angles && !root.show-plan: ScrollView {
                     horizontal-stretch: 1;
                     vertical-stretch: 1;
-                    content-width: root.width - 488px;
+                    content-width: self.width;
 
                     VerticalLayout {
                         padding: 24px;
@@ -2540,13 +2515,10 @@ export component AppWindow inherits Window {
                             topic: root.topic-text;
                             angle-sel <=> root.angle-sel;
                             loading: root.angles-loading;
-                            wide: true;
+                            wide: root.width >= 1150px;
                             nudge-busy: root.nudge-busy;
                             ideas: root.ideas;
                             pairs: root.idea-pairs;
-                            // (width - 576) / 2: rail + panel + paddings
-                            // (96) + the 16px column gap, halved.
-                            column-width: (root.width - 576px) / 2;
                             apply-nudge(n) => {
                                 root.nudge-busy = true;
                                 root.apply-nudge(n);

@@ -535,3 +535,7 @@ Following "IdeaBox video studio agent prompt.md". Host verification tooling: sta
 - The wide ideas view is a ScrollView again (it had become a plain column in M8.11, so content below the fold was unreachable). Its `content-width` is now a plain number from the window width (`root.width - 488px`) instead of `self.width`, which was the binding-loop source; card column widths are likewise derived from the window width at the root and passed down. Verified at 1920x1080: two 672px columns fill the pane edge-to-edge with a visible scrollbar, no overflow.
 - The LoadingStar + "Thinking up ideas…" block is now absolutely centered in its container (explicit geometry) instead of relying on layout alignment, which left it right-of-center. Same for the plan-writing loader.
 - The wide left form panel now has `border-radius: 16px` + clip, matching the right-hand panels/cards.
+
+## 2026-12-19 — M8.13: Dynamic GridLayout for wide ideas (no hardcoded widths)
+
+- Replaced the hand-computed column width `(root.width - 576px) / 2` with Slint's own `GridLayout`: cards are placed by computed col/row (`mod(idx,2)` / `floor(idx/2)`) and the layout distributes the available width equally. The wide branch is back to the standard `content-width: self.width` ScrollView pattern; no arithmetic on window size or panel widths remains in the ideas layout. Two columns only at width >= 1150 (tablet widths keep the single column). Verified at 1920x1080: equal columns fill the pane with matching margins, vertical scrollbar only, no horizontal overflow.

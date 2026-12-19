@@ -2881,15 +2881,244 @@ fn android_compose_video(
     run
 }
 
-#[cfg(not(target_os = "android"))]
-fn android_compose_video(
-    _media_dir: &std::path::Path,
-    _output: &std::path::Path,
-    _orientation: &str,
+/// Finds an ffmpeg binary: $IDEABOX_FFMPEG, else the first `ffmpeg` on PATH.
+fn find_ffmpeg() -> Option<std::path::PathBuf> {
+    if let Ok(explicit) = std::env::var("IDEABOX_FFMPEG") {
+        let path = std::path::PathBuf::from(&explicit);
+        if path.is_file() {
+            return Some(path);
+        }
+    }
+    let path_var = std::env::var_os("PATH")?;
+    std::env::split_paths(&path_var)
+        .map(|dir| dir.join("ffmpeg"))
+        .find(|candidate| candidate.is_file())
+}
+
+fn probe_duration_secs(ffmpeg: &std::path::Path, file: &std::path::Path) -> f64 {
+    let output = std::process::Command::new(ffmpeg)
+        .args(["-i"])
+        .arg(file)
+        .output();
+    let Ok(output) = output else {
+        return 3.0;
+    };
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    for line in stderr.lines() {
+        if let Some(rest) = line.split("Duration: ").nth(1) {
+            let hms: Vec<&str> = rest.split(',').next().unwrap_or("").split(':').collect();
+            if hms.len() == 3 {
+                let secs: f64 = hms[0].trim().parse().unwrap_or(0.0) * 3600.0
+                    + hms[1].trim().parse::<f64>().unwrap_or(0.0) * 60.0
+                    + hms[2].trim().parse().unwrap_or(0.0);
+                if secs > 0.0 {
+                    return secs;
+                }
+            }
+        }
+    }
+    3.0
+}
+
+/// Desktop video composition via an ffmpeg subprocess (the Android build
+/// uses MediaCodec instead). Frames are generated here in Rust (same eased
+/// shot motion as the Java composer) and piped as raw RGB to ffmpeg, which
+/// encodes H.264 and concatenates the scene narrations as AAC with a
+/// loudnorm pass. Burned captions/end card remain Android-only for now.
+pub fn desktop_compose_video(
+    media_dir: &std::path::Path,
+    output: &std::path::Path,
+    orientation: &str,
     _title: &str,
     _hook: &str,
 ) -> Result<String, String> {
-    Err("Video compile runs in the Android app".into())
+    use std::io::Write as _;
+    let Some(ffmpeg) = find_ffmpeg() else {
+        return Err(
+            "ffmpeg not found — install ffmpeg (or set IDEABOX_FFMPEG) to compile video on desktop"
+                .into(),
+        );
+    };
+    let (width, height): (u32, u32) = if orientation == "landscape" {
+        (1280, 720)
+    } else {
+        (720, 1280)
+    };
+    // Discover scenes: scenes.json (shot pipeline) or legacy single images.
+    struct DeskScene {
+        audio: std::path::PathBuf,
+        shots: Vec<(std::path::PathBuf, String)>,
+        duration: f64,
+    }
+    let mut scenes: Vec<DeskScene> = Vec::new();
+    let meta: Vec<SceneState> = std::fs::read_to_string(media_dir.join("scenes.json"))
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default();
+    for (i, state) in meta.iter().enumerate() {
+        let audio = media_dir.join(format!("scene-{i}.mp3"));
+        let mut shots: Vec<(std::path::PathBuf, String)> = Vec::new();
+        for shot in &state.shots {
+            if shot.file.is_empty() {
+                continue;
+            }
+            let path = media_dir.join(&shot.file);
+            if path.exists() {
+                shots.push((path, shot.motion.clone()));
+            }
+        }
+        if shots.is_empty() {
+            for ext in ["jpg", "png"] {
+                let candidate = media_dir.join(format!("scene-{i}.{ext}"));
+                if candidate.exists() {
+                    shots.push((candidate, "zoom-in".into()));
+                    break;
+                }
+            }
+        }
+        if audio.exists() && !shots.is_empty() {
+            let duration = probe_duration_secs(&ffmpeg, &audio);
+            scenes.push(DeskScene {
+                audio,
+                shots,
+                duration,
+            });
+        }
+    }
+    if scenes.is_empty() {
+        return Err("no scenes found — create the narrated explainer first".into());
+    }
+    let mut args: Vec<String> = vec![
+        "-y".into(),
+        "-f".into(),
+        "rawvideo".into(),
+        "-pix_fmt".into(),
+        "rgb24".into(),
+        "-s".into(),
+        format!("{width}x{height}"),
+        "-r".into(),
+        "24".into(),
+        "-i".into(),
+        "-".into(),
+    ];
+    for scene in &scenes {
+        args.push("-i".into());
+        args.push(scene.audio.to_string_lossy().into_owned());
+    }
+    let concat_inputs: String = scenes
+        .iter()
+        .enumerate()
+        .map(|(i, _)| format!("[{}:a]", i + 1))
+        .collect();
+    let audio_filter = if scenes.len() == 1 {
+        "[1:a]loudnorm=I=-16:TP=-1.5:LRA=11[aout]".to_string()
+    } else {
+        format!(
+            "{concat_inputs}concat=n={}:v=0:a=1,loudnorm=I=-16:TP=-1.5:LRA=11[aout]",
+            scenes.len()
+        )
+    };
+    args.push("-filter_complex".into());
+    args.push(format!("[0:v]format=yuv420p[vout];{audio_filter}"));
+    args.push("-map".into());
+    args.push("[vout]".into());
+    args.push("-map".into());
+    args.push("[aout]".into());
+    args.push("-c:v".into());
+    args.push("libx264".into());
+    args.push("-preset".into());
+    args.push("veryfast".into());
+    args.push("-b:v".into());
+    args.push("4500k".into());
+    args.push("-r".into());
+    args.push("24".into());
+    args.push("-c:a".into());
+    args.push("aac".into());
+    args.push("-b:a".into());
+    args.push("128k".into());
+    args.push(output.to_string_lossy().into_owned());
+    let log_path = media_dir.join("ffmpeg.log");
+    let log_file = std::fs::File::create(&log_path).map_err(|e| e.to_string())?;
+    let mut child = std::process::Command::new(&ffmpeg)
+        .args(&args)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::null())
+        .stderr(log_file)
+        .spawn()
+        .map_err(|e| format!("could not start ffmpeg: {e}"))?;
+    let mut stdin = child.stdin.take().expect("ffmpeg stdin");
+    let smooth = |t: f32| t * t * (3.0 - 2.0 * t);
+    for scene in &scenes {
+        let shot_secs = scene.duration / scene.shots.len().max(1) as f64;
+        let frames_per_shot = ((shot_secs * 24.0) as usize).max(1);
+        for (image_path, motion) in &scene.shots {
+            let bytes = std::fs::read(image_path).map_err(|e| e.to_string())?;
+            let source = image::load_from_memory(&bytes)
+                .map_err(|e| e.to_string())?
+                .to_rgb8();
+            let cover = (width as f32 * 1.15 / source.width() as f32)
+                .max(height as f32 * 1.15 / source.height() as f32);
+            let tw = ((source.width() as f32 * cover) as u32).max(width);
+            let th = ((source.height() as f32 * cover) as u32).max(height);
+            let scaled =
+                image::imageops::resize(&source, tw, th, image::imageops::FilterType::Triangle);
+            for f in 0..frames_per_shot {
+                let t = smooth(if frames_per_shot <= 1 {
+                    0.0
+                } else {
+                    f as f32 / (frames_per_shot - 1) as f32
+                });
+                let zoom = match motion.as_str() {
+                    "zoom-out" => 1.08 - 0.08 * t,
+                    "pan-left" | "pan-right" => 1.10,
+                    _ => 1.0 + 0.08 * t,
+                };
+                let win_w = ((scaled.width() as f32 / zoom) as u32).max(2);
+                let win_h = ((scaled.height() as f32 / zoom) as u32).max(2);
+                let max_x = scaled.width().saturating_sub(win_w);
+                let max_y = scaled.height().saturating_sub(win_h);
+                let x0 = match motion.as_str() {
+                    "pan-left" => ((1.0 - t) * max_x as f32) as u32,
+                    "pan-right" => (t * max_x as f32) as u32,
+                    _ => max_x / 2,
+                };
+                let y0 = max_y / 2;
+                let crop = image::imageops::crop_imm(&scaled, x0, y0, win_w, win_h).to_image();
+                let frame = image::imageops::resize(
+                    &crop,
+                    width,
+                    height,
+                    image::imageops::FilterType::Triangle,
+                );
+                stdin
+                    .write_all(frame.as_raw())
+                    .map_err(|e| format!("writing frames to ffmpeg failed: {e}"))?;
+            }
+        }
+    }
+    drop(stdin);
+    let status = child.wait().map_err(|e| e.to_string())?;
+    if !status.success() {
+        let tail: String = std::fs::read_to_string(&log_path)
+            .map(|text| {
+                let kept: String = text.chars().rev().take(300).collect();
+                kept.chars().rev().collect()
+            })
+            .unwrap_or_default();
+        return Err(format!("ffmpeg failed: {tail}"));
+    }
+    Ok(output.to_string_lossy().into_owned())
+}
+
+#[cfg(not(target_os = "android"))]
+fn android_compose_video(
+    media_dir: &std::path::Path,
+    output: &std::path::Path,
+    orientation: &str,
+    title: &str,
+    hook: &str,
+) -> Result<String, String> {
+    desktop_compose_video(media_dir, output, orientation, title, hook)
 }
 
 /// Runs a VideoComposer open/share action for an exported display name
