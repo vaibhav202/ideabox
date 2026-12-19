@@ -61,7 +61,6 @@ It returns `{ "hook": "…", "outline": ["…"], "description": "…", "hashtags
 | `ui/assets/` | IdeaBox logo SVGs, icon glyphs, embedded Roboto Flex fonts |
 | `backend/` | Cloudflare Worker proxy (`src/index.js`) — see `backend/README.md` |
 | `MILESTONES.md` | Append-only project history, M1 → M4.6 |
-| `screenshots/` | On-device verification captures |
 
 ## Build
 
