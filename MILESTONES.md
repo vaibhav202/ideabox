@@ -529,3 +529,9 @@ Following "IdeaBox video studio agent prompt.md". Host verification tooling: sta
 
 - The two-column ideas grid now stretches across the whole right pane (the previous 680px cap left big empty margins; the user asked for full remaining width). Column width is computed from the WINDOW width in the root, `(root.width - 576px) / 2` (rail 80 + panel 360 + paddings 96 + gap 16), and passed down as a plain length - deriving it from `parent.width` inside the row caused a documented Slint binding loop (flickable content-width feeds back from row min-width), and a ListView variant collapsed its rows. Verified at 1920x1080: two 672px columns with matching 48px margins, no overflow.
 - Ragged rows fixed along the way: thumbnails use `image-fit: cover` (no letterboxing), cards in a row share the row height, and a lone fifth card keeps column width instead of spanning both columns.
+
+## 2026-12-19 — M8.12: Wide grid fills pane, scrolling restored, loader centered, panel radius
+
+- The wide ideas view is a ScrollView again (it had become a plain column in M8.11, so content below the fold was unreachable). Its `content-width` is now a plain number from the window width (`root.width - 488px`) instead of `self.width`, which was the binding-loop source; card column widths are likewise derived from the window width at the root and passed down. Verified at 1920x1080: two 672px columns fill the pane edge-to-edge with a visible scrollbar, no overflow.
+- The LoadingStar + "Thinking up ideas…" block is now absolutely centered in its container (explicit geometry) instead of relying on layout alignment, which left it right-of-center. Same for the plan-writing loader.
+- The wide left form panel now has `border-radius: 16px` + clip, matching the right-hand panels/cards.
