@@ -1509,25 +1509,33 @@ export component LoadingIndicator inherits Rectangle {
     }
 }
 
-// Inverse snackbar (48dp).
+// Inverse snackbar (48dp minimum; grows and wraps for long messages so
+// quota/status notices are never clipped at the right edge).
 export component Snackbar inherits Rectangle {
     in property <string> text;
 
-    height: 48px;
+    min-height: 48px;
+    height: layout.preferred-height;
     border-radius: 12px;
     background: Theme.inverse-surface;
+    clip: true;
 
     animate background { duration: 250ms; }
 
-    HorizontalLayout {
+    layout := HorizontalLayout {
         padding-left: 16px;
         padding-right: 16px;
+        padding-top: 12px;
+        padding-bottom: 12px;
 
         Text {
             text: root.text;
             font-size: 14px;
             color: Theme.inverse-on-surface;
             vertical-alignment: center;
+            wrap: word-wrap;
+            horizontal-stretch: 1;
+            min-width: 0px;
         }
     }
 }

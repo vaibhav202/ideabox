@@ -128,7 +128,6 @@ async function groqChat(
         model: candidate,
         temperature,
         max_tokens: maxTokens,
-        ...(reasoningEffort ? { reasoning_effort: reasoningEffort } : {}),
         response_format: jsonMode
           ? { type: "json_object" }
           : {
@@ -174,6 +173,7 @@ async function groqText(env, { system, user, maxTokens = 2500, temperature = 0.7
         model: candidate,
         temperature,
         max_tokens: maxTokens,
+        ...(reasoningEffort ? { reasoning_effort: reasoningEffort } : {}),
         messages: [
           { role: "system", content: system },
           { role: "user", content: user },
