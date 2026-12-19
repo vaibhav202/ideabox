@@ -1200,6 +1200,7 @@ fn setup_window() -> AppWindow {
                             shot_type: sh.shot_type.clone(),
                             motion: sh.motion.clone(),
                             file: String::new(),
+                            query: sh.search_query.clone(),
                             thumb: None,
                         })
                         .collect(),
@@ -1251,25 +1252,46 @@ fn setup_window() -> AppWindow {
                 }
                 let shot_count = states[i].shots.len();
                 for j in 0..shot_count {
-                    let (shot_id, prompt) = {
+                    let (shot_id, prompt, query) = {
                         let shot = &states[i].shots[j];
-                        (shot.id, shot.prompt.clone())
+                        (shot.id, shot.prompt.clone(), shot.query.clone())
                     };
                     report(
                         format!("Painting shot {} of {total_shots}…", image_done + 1),
                         true,
                     );
-                    match fetch_media(
-                        "/image",
-                        serde_json::json!({
-                            "prompt": prompt,
-                            "style": style,
-                            "seed": seed,
-                            "size": size,
-                        }),
-                        120,
-                    ) {
-                        Ok(bytes) => {
+                    let (fetched, quota_seen) = fetch_shot_image_bytes(
+                        &prompt,
+                        &query,
+                        style,
+                        size,
+                        orientation,
+                        seed,
+                        quota_out,
+                    );
+                    if quota_seen && !quota_out {
+                        // First sign the daily AI quota is gone: tell the
+                        // user illustrations now come from SVG generation
+                        // (script-model code, rasterized on-device).
+                        quota_out = true;
+                        report(
+                            "Daily AI quota reached — generating SVG illustrations instead…"
+                                .into(),
+                            true,
+                        );
+                        let weak = weak.clone();
+                        let _ = slint::invoke_from_event_loop(move || {
+                            if let Some(ui) = weak.upgrade() {
+                                ui.set_snackbar_text(
+                                    "Daily AI quota reached — illustrations will be generated as SVG"
+                                        .into(),
+                                );
+                                ui.set_snackbar_visible(true);
+                            }
+                        });
+                    }
+                    match fetched {
+                        Some(bytes) => {
                             remove_shot_files(&plan_id, i, shot_id);
                             let name = shot_file(i, shot_id, &bytes);
                             save_media(&plan_id, &name, &bytes);
@@ -1287,17 +1309,10 @@ fn setup_window() -> AppWindow {
                                 true,
                             );
                         }
-                        Err(503) => {
-                            quota_out = true;
-                            break;
-                        }
-                        Err(_) => {}
+                        None => {}
                     }
                 }
                 write_scenes_json(&plan_id, &states);
-                if quota_out {
-                    break;
-                }
             }
             write_pack(&plan_id, &project);
             let final_status = if audio_done == total && image_done == total_shots {
@@ -1540,13 +1555,13 @@ fn setup_window() -> AppWindow {
     ui.on_shot_regenerate(move |scene, shot| {
         let id = current_sg.lock().unwrap_or_else(|p| p.into_inner()).clone();
         let Some(id) = id else { return };
-        let (shot_id, prompt) = {
+        let (shot_id, prompt, query) = {
             let guard = storyboard_sg.lock().unwrap_or_else(|p| p.into_inner());
             match guard
                 .get(scene.max(0) as usize)
                 .and_then(|s| s.shots.get(shot.max(0) as usize))
             {
-                Some(sh) => (sh.id, sh.prompt.clone()),
+                Some(sh) => (sh.id, sh.prompt.clone(), sh.query.clone()),
                 None => return,
             }
         };
@@ -1568,12 +1583,27 @@ fn setup_window() -> AppWindow {
             } else {
                 "1536x1024"
             };
-            let result = fetch_media(
-                "/image",
-                serde_json::json!({ "prompt": prompt, "style": style, "size": size }),
-                120,
+            let (fetched, quota_seen) = fetch_shot_image_bytes(
+                &prompt,
+                &query,
+                &style,
+                size,
+                &orientation,
+                plan_seed(&id),
+                false,
             );
-            let Ok(bytes) = result else {
+            if quota_seen {
+                let weak = weak_sg.clone();
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(ui) = weak.upgrade() {
+                        ui.set_snackbar_text(
+                            "Daily AI quota reached — illustration regenerated as SVG".into(),
+                        );
+                        ui.set_snackbar_visible(true);
+                    }
+                });
+            }
+            let Some(bytes) = fetched else {
                 let weak = weak_sg.clone();
                 let _ = slint::invoke_from_event_loop(move || {
                     if let Some(ui) = weak.upgrade() {
@@ -2267,6 +2297,8 @@ struct RemoteShot {
     shot_type: String,
     #[serde(default)]
     motion: String,
+    #[serde(default, rename = "searchQuery")]
+    search_query: String,
 }
 
 #[derive(Clone, Default, serde::Deserialize)]
@@ -2298,6 +2330,8 @@ struct ShotState {
     motion: String,
     #[serde(default)]
     file: String,
+    #[serde(default)]
+    query: String,
     /// Decoded thumbnail pixels, kept only in memory for the UI.
     #[serde(skip)]
     thumb: Option<(u32, u32, Vec<u8>)>,
@@ -2488,6 +2522,126 @@ fn fetch_media(path: &str, body: serde_json::Value, timeout_secs: u64) -> Result
         .read_to_end(&mut bytes)
         .map_err(|_| 0u16)?;
     Ok(bytes)
+}
+
+/// One text call (the /svg illustration endpoint). Err carries HTTP status.
+fn fetch_text(path: &str, body: serde_json::Value, timeout_secs: u64) -> Result<String, u16> {
+    use std::io::Read as _;
+    let Some(base) = option_env!("IDEABOX_BACKEND_URL") else {
+        return Err(0);
+    };
+    let resp = match ureq::post(&format!("{base}{path}"))
+        .timeout(std::time::Duration::from_secs(timeout_secs))
+        .send_json(body)
+    {
+        Ok(r) => r,
+        Err(ureq::Error::Status(code, _)) => return Err(code),
+        Err(_) => return Err(0),
+    };
+    let mut bytes = Vec::new();
+    resp.into_reader()
+        .read_to_end(&mut bytes)
+        .map_err(|_| 0u16)?;
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
+}
+
+/// Rasterizes an SVG document to PNG bytes at the frame size (resvg,
+/// pure Rust). The script model writes these; this is what makes
+/// generation quota-free (tokens, not Neurons).
+pub fn rasterize_svg(svg: &str, _width: u32, _height: u32) -> Option<Vec<u8>> {
+    // resvg 0.38: parse from bytes, render at the tree's own size (the
+    // Worker pins width/height to the frame size). Text is intentionally
+    // not converted to paths — generated SVGs must not contain text.
+    use resvg::usvg::TreeParsing as _;
+    use resvg::usvg::TreePostProc as _;
+    let mut tree =
+        resvg::usvg::Tree::from_data(svg.as_bytes(), &resvg::usvg::Options::default()).ok()?;
+    // resvg 0.38 only bakes absolute transforms during postprocess; without
+    // it every path renders at a zero transform (blank image).
+    let mut fontdb = resvg::usvg::fontdb::Database::new();
+    fontdb.load_system_fonts();
+    tree.postprocess(
+        resvg::usvg::PostProcessingSteps {
+            convert_text_into_paths: true,
+        },
+        &fontdb,
+    );
+    let size = tree.size.to_int_size();
+    let mut pixmap = resvg::tiny_skia::Pixmap::new(size.width(), size.height())?;
+    resvg::render(
+        &tree,
+        resvg::tiny_skia::Transform::default(),
+        &mut pixmap.as_mut(),
+    );
+    let img = image::RgbaImage::from_raw(size.width(), size.height(), pixmap.data().to_vec())?;
+    let mut out = Vec::new();
+    img.write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Png)
+        .ok()?;
+    Some(out)
+}
+
+/// One shot image, with fallbacks in order: generated raster (Workers AI /
+/// Pollinations inside the Worker) -> SVG illustration coded by the script
+/// model and rasterized here -> a real Commons photo by keyword. Returns
+/// the bytes plus whether the AI quota was seen exhausted on the way.
+fn fetch_shot_image_bytes(
+    prompt: &str,
+    query: &str,
+    style: &str,
+    size: &str,
+    orientation: &str,
+    seed: u32,
+    skip_generation: bool,
+) -> (Option<Vec<u8>>, bool) {
+    let mut quota_seen = false;
+    if !skip_generation {
+        match fetch_media(
+            "/image",
+            serde_json::json!({
+                "prompt": prompt,
+                "style": style,
+                "seed": seed,
+                "size": size,
+            }),
+            120,
+        ) {
+            Ok(bytes) => return (Some(bytes), false),
+            Err(503) => quota_seen = true,
+            Err(_) => {}
+        }
+    }
+    if let Ok(svg) = fetch_text(
+        "/svg",
+        serde_json::json!({
+            "prompt": prompt,
+            "style": style,
+            "orientation": orientation,
+        }),
+        90,
+    ) {
+        let (w, h) = if orientation == "portrait" {
+            (720, 1280)
+        } else {
+            (1280, 720)
+        };
+        if let Some(png) = rasterize_svg(&svg, w, h) {
+            return (Some(png), quota_seen);
+        }
+    }
+    match fetch_media(
+        "/image",
+        serde_json::json!({
+            "prompt": prompt,
+            "query": query,
+            "source": "photo",
+            "size": size,
+        }),
+        120,
+    ) {
+        Ok(bytes) => (Some(bytes), quota_seen),
+        Err(503) => (None, true),
+        Err(_) => (None, quota_seen),
+    }
 }
 
 fn media_dir(plan_id: &str) -> std::path::PathBuf {
@@ -2891,7 +3045,11 @@ fn find_ffmpeg() -> Option<std::path::PathBuf> {
             return Some(path);
         }
     }
-    let exe_name = if cfg!(windows) { "ffmpeg.exe" } else { "ffmpeg" };
+    let exe_name = if cfg!(windows) {
+        "ffmpeg.exe"
+    } else {
+        "ffmpeg"
+    };
     let mut candidates: Vec<std::path::PathBuf> = Vec::new();
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {

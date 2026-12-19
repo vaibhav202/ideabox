@@ -154,6 +154,43 @@ async function groqChat(
   return { errorResponse: json({ error: "upstream", status: lastStatus, detail: lastDetail }, 502) };
 }
 
+// One plain-text Groq completion (no JSON mode), for SVG code generation.
+async function groqText(env, { system, user, maxTokens = 2500, temperature = 0.7, model: preferred }) {
+  let lastStatus = 0;
+  let lastDetail = "";
+  const candidates = [
+    ...(preferred ? [preferred] : []),
+    ...modelChain(env).filter((m) => m !== preferred),
+  ];
+  for (const candidate of candidates) {
+    const upstream = await fetch("https://api.groq.com/openai/v1/chat/completions", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${env.GROQ_API_KEY}`,
+      },
+      body: JSON.stringify({
+        model: candidate,
+        temperature,
+        max_tokens: maxTokens,
+        messages: [
+          { role: "system", content: system },
+          { role: "user", content: user },
+        ],
+      }),
+    });
+    lastStatus = upstream.status;
+    if (upstream.ok) {
+      const data = await upstream.json();
+      return { text: data.choices?.[0]?.message?.content || "", model: candidate };
+    }
+    lastDetail = (await upstream.text()).slice(0, 300);
+  }
+  return {
+    errorResponse: json({ error: "upstream", status: lastStatus, detail: lastDetail }, 502),
+  };
+}
+
 const SETS_SCHEMA = {
   type: "object",
   properties: {
@@ -514,6 +551,7 @@ Each shot is an object with:
   - "prompt": 40 to 70 words as one natural sentence. Start with the concrete subject, action or object named in the words being spoken at that point of the narration, then the setting, the light and the framing. Depict what is said, not something merely pleasant.
   - "shotType": one of "wide", "medium", "detail", "insert", "graphic".
   - "motion": one of "zoom-in", "zoom-out", "pan-left", "pan-right".
+  - "searchQuery": 3-6 concrete keywords naming the main subject of this shot (nouns and setting only) for finding a matching photograph if generation is unavailable.
 Shot rules: vary the shot type between consecutive shots (never two wides in a row). Favor hands, objects, places, backs of heads and silhouettes; keep close-up faces rare. Repeat the motif, setting and palette words from visualLanguage in every prompt so the shots feel like one film. The image style is appended by the server, so never mention style, camera brands, text or what should not appear.
 The exact JSON shape: {"visualLanguage": "string", "scenes": [{"narration": "string", "shots": [{"prompt": "string", "shotType": "wide" | "medium" | "detail" | "insert" | "graphic", "motion": "zoom-in" | "zoom-out" | "pan-left" | "pan-right"}]}]}`;
 
@@ -539,8 +577,9 @@ const SCENES_SCHEMA = {
                 prompt: { type: "string" },
                 shotType: { type: "string", enum: SHOT_TYPES },
                 motion: { type: "string", enum: SHOT_MOTIONS },
+                searchQuery: { type: "string" },
               },
-              required: ["prompt", "shotType", "motion"],
+              required: ["prompt", "shotType", "motion", "searchQuery"],
               additionalProperties: false,
             },
           },
@@ -569,7 +608,7 @@ async function handleScenes(env, body) {
   if (!env.GROQ_API_KEY) return json({ error: "server_misconfigured" }, 503);
 
   const cacheKey =
-    `scenes:v4:${target}:${style}:${orientation}:${title.toLowerCase()}:${outline.join("|").toLowerCase().slice(0, 200)}`;
+    `scenes:v5:${target}:${style}:${orientation}:${title.toLowerCase()}:${outline.join("|").toLowerCase().slice(0, 200)}`;
   if (env.CACHE) {
     const hit = await env.CACHE.get(cacheKey, { type: "json" });
     if (hit) return json({ ...hit, source: "cache" });
@@ -613,10 +652,14 @@ async function handleScenes(env, body) {
           if (!prompt.includes("single full-frame")) {
             prompt = `${prompt} ${visualLanguage}${suffix}`;
           }
+          const derivedQuery = clean(prompt.split(",")[0], 60)
+            .replace(/^(wide|medium|detail|insert|close-up|shot|view|photo|image)\s+(view\s+of\s+|shot\s+of\s+)?/i, "")
+            .trim();
           return {
             prompt,
             shotType: SHOT_TYPES.includes(shot.shotType) ? shot.shotType : "wide",
             motion: SHOT_MOTIONS.includes(shot.motion) ? shot.motion : "zoom-in",
+            searchQuery: clean(shot.searchQuery, 80) || derivedQuery,
           };
         })
         .filter(Boolean)
@@ -779,6 +822,156 @@ function promptHash(text) {
   return hash.toString(16).padStart(8, "0");
 }
 
+
+async function fetchWithTimeout(url, timeoutMs, headers = {}) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { headers, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// Wikimedia Commons candidates (no key; 1600px thumbs are EXIF-oriented
+// and right-sized). Search sometimes answers a "too busy" error payload,
+// so retry twice with a short pause.
+async function fetchCommonsCandidates(q) {
+  const api =
+    `https://commons.wikimedia.org/w/api.php?action=query&generator=search` +
+    `&gsrsearch=${encodeURIComponent(q + " filetype:bitmap")}` +
+    `&gsrnamespace=6&gsrlimit=20&prop=imageinfo&iiprop=url%7Csize%7Cmime&iiurlwidth=1600&format=json`;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const resp = await fetchWithTimeout(api, 15_000, {
+        "User-Agent": "IdeaBox/1.0 (https://github.com/vaibhav202/ideabox; narrated-explainer photos)",
+      });
+      if (!resp.ok) throw new Error(`commons ${resp.status}`);
+      const data = await resp.json();
+      if (data.error) throw new Error(`commons: ${data.error.code || "error"}`);
+      const pages = Object.values(data.query?.pages || {}).sort(
+        (a, b) => (a.index || 0) - (b.index || 0)
+      );
+      return pages
+        .map((pg) => pg.imageinfo?.[0])
+        .filter(Boolean)
+        .filter(
+          (i) =>
+            (i.thumburl || i.url) &&
+            Number(i.thumbwidth || i.width) >= 600 &&
+            Number(i.thumbheight || i.height) >= 400 &&
+            (i.mime === "image/jpeg" || i.mime === "image/png")
+        )
+        .map((i) => ({
+          url: i.thumburl || i.url,
+          width: Number(i.thumbwidth || i.width),
+          height: Number(i.thumbheight || i.height),
+        }));
+    } catch {
+      if (attempt < 2) await new Promise((r) => setTimeout(r, 700));
+    }
+  }
+  return [];
+}
+
+// Last-resort real photo matched to the shot's keywords. Only used when
+// generation is unavailable (quota exhausted / fallbacks down), so a
+// storyboard never ends up with empty frames.
+async function fetchCommonsPhoto(query, size) {
+  const words = String(query || "")
+    .replace(/[,—|]+/g, " ")
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 120);
+  if (!words.length) return null;
+  const wantPortrait = size === "1024x1536";
+  const firstSegment = String(query || "").split(",").map((x) => x.trim()).filter(Boolean)[0];
+  const attempts = [
+    words.join(" "),
+    firstSegment,
+    words.slice(0, 3).join(" "),
+    words.slice(0, 2).join(" "),
+  ].filter((q, i, arr) => q && arr.indexOf(q) === i);
+  let usable = [];
+  for (const q of attempts) {
+    usable = await fetchCommonsCandidates(q);
+    if (usable.length) break;
+  }
+  if (!usable.length) return null;
+  const ratio = (r) => (wantPortrait ? r.height / r.width : r.width / r.height);
+  const ranked = [
+    ...usable.filter((r) => ratio(r) >= 1.3),
+    ...usable.filter((r) => ratio(r) >= 1.0 && ratio(r) < 1.3),
+    ...usable.filter((r) => ratio(r) < 1.0),
+  ];
+  for (const candidate of ranked.slice(0, 4)) {
+    try {
+      const img = await fetchWithTimeout(candidate.url, 20_000, {
+        "User-Agent": "IdeaBox/1.0 (narrated-explainer image search)",
+      });
+      if (!img.ok) continue;
+      const contentType = img.headers.get("Content-Type") || "";
+      if (contentType !== "image/jpeg" && contentType !== "image/png") continue;
+      return binaryResponse(await img.arrayBuffer(), contentType);
+    } catch {
+      continue;
+    }
+  }
+  return null;
+}
+
+const SVG_PALETTES = {
+  cinematic: "#232946, #3D4A6B, #D9A441, #EFE6D5, #7A4A2B",
+  documentary: "#2E3B2E, #8A9A5B, #E8DFC8, #B5762E, #4A3226",
+  graphic: "#232946, #6750A4, #A1CDE1, #EFE6D5, #D9A441",
+};
+
+// Generates one flat-vector illustration as raw SVG code from the same
+// script model. The app rasterizes it on-device (resvg) — this costs
+// Groq tokens, not Workers AI Neurons, so it works when the image quota
+// is exhausted.
+async function handleSvg(env, body) {
+  const prompt = String(body.prompt || "").trim().slice(0, 900);
+  if (!prompt) return json({ error: "prompt_required" }, 400);
+  if (!env.GROQ_API_KEY) return json({ error: "server_misconfigured" }, 503);
+  const orientation = body.orientation === "portrait" ? "portrait" : "landscape";
+  const style = normalizeStyle(body.style);
+  const [vw, vh] = orientation === "portrait" ? [720, 1280] : [1280, 720];
+  const system =
+    `You are a flat-vector SVG illustrator. Reply with ONLY one complete SVG document and nothing else: no markdown fences, no commentary, no explanation. ` +
+    `The document starts with <svg and ends with </svg>, has xmlns="http://www.w3.org/2000/svg", width="${vw}" height="${vh}" and viewBox="0 0 ${vw} ${vh}". ` +
+    `Compose the picture from simple bold shapes: circles, ellipses, rounded rectangles, polygons and smooth closed paths with cubic curves. Use ONLY these palette colors: ${SVG_PALETTES[style]}. ` +
+    `Flat colors only, no gradients with more than two stops, no filters, no text elements, no letters anywhere. Build a rich layered composition with at least 15 shapes: background, midground and foreground, with overlapping forms, shadows cast as flat translucent shapes, and small details (props, highlights, texture marks made of short strokes).`;
+  const attempts = [
+    { system, user: `Illustrate this scene: ${prompt}` },
+    {
+      system,
+      user: `Illustrate this scene with very simple shapes and the palette given: ${prompt}`,
+    },
+  ];
+  let lastError = null;
+  for (const attempt of attempts) {
+    const { text, errorResponse } = await groqText(env, {
+      ...attempt,
+      model: env.SVG_MODEL || undefined,
+    });
+    if (errorResponse) {
+      lastError = errorResponse;
+      continue;
+    }
+    const start = text.indexOf("<svg");
+    const end = text.lastIndexOf("</svg>");
+    if (start >= 0 && end > start) {
+      const svg = text.slice(start, end + 6);
+      if (svg.length > 200 && svg.length < 60000) {
+        return binaryResponse(svg, "image/svg+xml");
+      }
+    }
+    lastError = json({ error: "svg_invalid" }, 502);
+  }
+  return lastError || json({ error: "svg_invalid" }, 502);
+}
+
 async function handleImage(env, body) {
   let prompt = String(body.prompt || "").trim().slice(0, 1000);
   if (!prompt) return json({ error: "prompt_required" }, 400);
@@ -877,6 +1070,12 @@ async function handleImage(env, body) {
     }
     if (attempt === 0) await new Promise((r) => setTimeout(r, 800));
   }
+  // Explicit photo mode only (the app's last-resort fallback after SVG):
+  // a real Commons photo matched to the shot's keywords.
+  if (body.source === "photo") {
+    const photo = await fetchCommonsPhoto(body.query || prompt, size);
+    if (photo) return photo;
+  }
   if (quotaExhausted) return json({ error: "ai_quota" }, 503);
   return json({ error: "image_upstream", status: 502, detail: lastAiError }, 502);
 }
@@ -938,7 +1137,7 @@ export default {
     }
     if (
       request.method !== "POST" ||
-      !["/generate", "/search", "/nudge", "/plan", "/scenes", "/tts", "/image"].includes(
+      !["/generate", "/search", "/nudge", "/plan", "/scenes", "/tts", "/image", "/svg"].includes(
         url.pathname
       )
     ) {
@@ -946,7 +1145,7 @@ export default {
     }
 
     const ip = request.headers.get("CF-Connecting-IP") || "unknown";
-    const isMedia = url.pathname === "/tts" || url.pathname === "/image";
+    const isMedia = ["/tts", "/image", "/svg"].includes(url.pathname);
     if (rateLimited(ip, isMedia ? 30 : 10, isMedia ? "media" : "text")) {
       return json({ error: "rate_limited" }, 429);
     }
@@ -964,6 +1163,7 @@ export default {
     if (url.pathname === "/scenes") return handleScenes(env, body);
     if (url.pathname === "/tts") return handleTts(env, body);
     if (url.pathname === "/image") return handleImage(env, body);
+    if (url.pathname === "/svg") return handleSvg(env, body);
     return handleGenerate(env, body);
   },
 };

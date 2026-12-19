@@ -20,6 +20,9 @@ compatibility_date = "2024-11-01"
 [vars]
 GROQ_MODEL = "openai/gpt-oss-20b,openai/gpt-oss-120b"
 
+# Preferred model for /svg illustration code (falls back to GROQ_MODEL chain).
+SVG_MODEL = "qwen/qwen3-32b"
+
 # Workers AI (free daily allocation on this account, no API key): FLUX
 # schnell illustrations + Deepgram Aura speech for the media endpoints.
 [ai]
