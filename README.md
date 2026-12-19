@@ -7,7 +7,8 @@ IdeaBox helps creators find one good YouTube idea without making them configure 
 - **Five original ideas** — each card has a fresh title, a short explanation of why it might interest viewers, and a real YouTube thumbnail clearly labeled as inspiration.
 - **Choose only if you want to** — select an idea, optionally open “Adjust the title,” then build its plan. No required angle, tone, mood, or category setup.
 - **Plan when ready** — the plan starts with the title, 15-second hook, and short outline. Description and hashtags are optional details; outline beats can be ticked off as you work. Edits save automatically.
-- **Simple Library** — saved ideas persist on-device in a straightforward list. Tap any item to continue.
+- **Simple Library** — saved ideas persist on-device in a straightforward list. Tap any item to continue. Edit mode selects individually or all at once for deletion.
+- **Narrated explainer** — build a storyboard from a plan: voice-over, shot illustrations, then an MP4 with karaoke captions, an opening hook, an end card, `.srt` subtitles and an upload pack. Composition runs on-device (Android MediaCodec, desktop ffmpeg).
 - **AI-assisted, server-side** — idea and plan generation run on a hosted open-weight model behind a Cloudflare Worker proxy. Plan generation can fall back to a built-in starter plan when the provider is unavailable.
 - **Material 3, adaptive** — one Rust/Slint codebase for desktop and Android. Compact screens get bottom navigation; expanded screens get a navigation rail and a live YouTube preview pane. Follows the system light/dark setting, uses Android Monet dynamic color when available, and typesets in Roboto Flex.
 - **Private by design** — the model API key never ships in the app. It lives only as a Worker secret; the client talks to the proxy over HTTPS.
@@ -109,6 +110,14 @@ Optional: bind a KV namespace as `CACHE` to cache generations per topic for 7 da
 | `GROQ_API_KEY` | Worker secret | Groq API key (never in the app) |
 | `GROQ_MODEL` | Worker var | Model id, or comma-separated fallback chain (default `openai/gpt-oss-20b`) |
 
+## Known limitations
+
+**What the video is (and isn't).** IdeaBox produces a *narrated explainer*: still illustrations animated with eased zoom/pan, hard cuts between scenes, short dissolves inside a scene, karaoke-style captions, an opening hook and an end card, exported as MP4 with normalized loudness plus `.srt` subtitles and an upload pack. It is **not** text-to-video, motion video, or lip-sync.
+
+**Quality is variable and quota-bound.** Shot imagery comes from AI image generation when the free Workers AI quota allows, then flat-vector SVG illustrations rasterized on-device, then relevance-gated Wikimedia photos. An off-topic shot is left empty rather than filled with a wrong image, and any shot can be regenerated. Narration quality depends on the reachable text-to-speech provider — on the free tier it can fall back to a single robotic voice, and a requested male voice isn't guaranteed on that fallback. Background music is off by default (an optional quiet bed exists).
+
+**Rendering is local.** Video is composed on the device (Android MediaCodec/MediaMuxer, desktop ffmpeg), so a full storyboard + render takes a few minutes on a phone and the app must stay open while it runs.
+
 ## Status
 
-Beta. The free Groq tier allows roughly 100 requests/day/model, which covers personal testing; binding the KV cache multiplies that. Signed release builds and store packaging are next.
+Beta. The free Groq tier allows roughly 100 requests/day/model, which covers personal testing; binding the KV cache multiplies that. The Android build is debug-signed for now; signed release builds and store packaging are next.
