@@ -128,6 +128,7 @@ async function groqChat(
         model: candidate,
         temperature,
         max_tokens: maxTokens,
+        ...(reasoningEffort ? { reasoning_effort: reasoningEffort } : {}),
         response_format: jsonMode
           ? { type: "json_object" }
           : {
@@ -155,7 +156,7 @@ async function groqChat(
 }
 
 // One plain-text Groq completion (no JSON mode), for SVG code generation.
-async function groqText(env, { system, user, maxTokens = 2500, temperature = 0.7, model: preferred }) {
+async function groqText(env, { system, user, maxTokens = 2500, temperature = 0.7, model: preferred, reasoningEffort }) {
   let lastStatus = 0;
   let lastDetail = "";
   const candidates = [
@@ -840,7 +841,7 @@ async function fetchCommonsCandidates(q) {
   const api =
     `https://commons.wikimedia.org/w/api.php?action=query&generator=search` +
     `&gsrsearch=${encodeURIComponent(q + " filetype:bitmap")}` +
-    `&gsrnamespace=6&gsrlimit=20&prop=imageinfo&iiprop=url%7Csize%7Cmime&iiurlwidth=1600&format=json`;
+    `&gsrnamespace=6&gsrlimit=30&prop=imageinfo&iiprop=url%7Csize%7Cmime&iiurlwidth=1600&format=json`;
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
       const resp = await fetchWithTimeout(api, 15_000, {
@@ -853,19 +854,20 @@ async function fetchCommonsCandidates(q) {
         (a, b) => (a.index || 0) - (b.index || 0)
       );
       return pages
-        .map((pg) => pg.imageinfo?.[0])
-        .filter(Boolean)
+        .map((pg) => ({ title: pg.title || "", info: pg.imageinfo?.[0] }))
+        .filter((pg) => pg.info)
         .filter(
-          (i) =>
-            (i.thumburl || i.url) &&
-            Number(i.thumbwidth || i.width) >= 600 &&
-            Number(i.thumbheight || i.height) >= 400 &&
-            (i.mime === "image/jpeg" || i.mime === "image/png")
+          (pg) =>
+            (pg.info.thumburl || pg.info.url) &&
+            Number(pg.info.thumbwidth || pg.info.width) >= 600 &&
+            Number(pg.info.thumbheight || pg.info.height) >= 400 &&
+            (pg.info.mime === "image/jpeg" || pg.info.mime === "image/png")
         )
-        .map((i) => ({
-          url: i.thumburl || i.url,
-          width: Number(i.thumbwidth || i.width),
-          height: Number(i.thumbheight || i.height),
+        .map((pg) => ({
+          title: pg.title,
+          url: pg.info.thumburl || pg.info.url,
+          width: Number(pg.info.thumbwidth || pg.info.width),
+          height: Number(pg.info.thumbheight || pg.info.height),
         }));
     } catch {
       if (attempt < 2) await new Promise((r) => setTimeout(r, 700));
@@ -874,47 +876,91 @@ async function fetchCommonsCandidates(q) {
   return [];
 }
 
+// Relevance gates for scraped photos: a candidate must share a real
+// keyword with its Commons title and must not be a logo / screenshot /
+// diagram / poster etc. (unless the shot itself asks for one). Anything
+// else is worse than leaving the shot empty — unconstrained scraping
+// put a PS2 logo and a browser screenshot into an Interstellar video.
+const COMMONS_STOPWORDS = new Set([
+  "the", "and", "for", "with", "from", "shot", "view", "photo", "image",
+  "wide", "close", "detail", "scene", "picture", "of", "a", "an", "in",
+  "on", "at", "to", "by", "up",
+]);
+const COMMONS_BANNED = new Set([
+  "logo", "screenshot", "poster", "cover", "diagram", "chart", "graph",
+  "map", "flag", "emblem", "sign", "sticker", "icon", "button", "label",
+  "drawing", "illustration", "painting", "sketch", "advertisement",
+  "banner", "flyer", "text", "lettering",
+]);
+
+function commonsWords(value) {
+  return String(value || "")
+    .toLowerCase()
+    .replace(/^file:/, "")
+    .replace(/\.[a-z0-9]+$/, "")
+    .split(/[^a-z0-9]+/)
+    .filter(Boolean);
+}
+
 // Last-resort real photo matched to the shot's keywords. Only used when
-// generation is unavailable (quota exhausted / fallbacks down), so a
-// storyboard never ends up with empty frames.
+// generation is unavailable (quota exhausted / fallbacks down).
 async function fetchCommonsPhoto(query, size) {
-  const words = String(query || "")
-    .replace(/[,—|]+/g, " ")
-    .split(/\s+/)
-    .filter(Boolean)
-    .slice(0, 120);
-  if (!words.length) return null;
+  const sig = [
+    ...new Set(
+      commonsWords(String(query || "").replace(/[,—|]+/g, " ")).filter(
+        (w) => w.length >= 3 && !COMMONS_STOPWORDS.has(w)
+      )
+    ),
+  ].slice(0, 8);
+  if (!sig.length) return null;
   const wantPortrait = size === "1024x1536";
-  const firstSegment = String(query || "").split(",").map((x) => x.trim()).filter(Boolean)[0];
   const attempts = [
-    words.join(" "),
-    firstSegment,
-    words.slice(0, 3).join(" "),
-    words.slice(0, 2).join(" "),
+    `"${sig.join(" ")}"`,
+    sig.join(" "),
+    sig.slice(0, 3).join(" "),
+    sig.slice(0, 2).join(" "),
   ].filter((q, i, arr) => q && arr.indexOf(q) === i);
-  let usable = [];
-  for (const q of attempts) {
-    usable = await fetchCommonsCandidates(q);
-    if (usable.length) break;
-  }
-  if (!usable.length) return null;
+  const bannedActive = [...COMMONS_BANNED].filter((w) => !sig.includes(w));
+  const minRes = (c) =>
+    wantPortrait
+      ? c.width >= 512 && c.height >= 1024
+      : c.width >= 1024 && c.height >= 512;
   const ratio = (r) => (wantPortrait ? r.height / r.width : r.width / r.height);
-  const ranked = [
-    ...usable.filter((r) => ratio(r) >= 1.3),
-    ...usable.filter((r) => ratio(r) >= 1.0 && ratio(r) < 1.3),
-    ...usable.filter((r) => ratio(r) < 1.0),
-  ];
-  for (const candidate of ranked.slice(0, 4)) {
-    try {
-      const img = await fetchWithTimeout(candidate.url, 20_000, {
-        "User-Agent": "IdeaBox/1.0 (narrated-explainer image search)",
-      });
-      if (!img.ok) continue;
-      const contentType = img.headers.get("Content-Type") || "";
-      if (contentType !== "image/jpeg" && contentType !== "image/png") continue;
-      return binaryResponse(await img.arrayBuffer(), contentType);
-    } catch {
-      continue;
+  const fitBucket = (r) => {
+    const v = ratio(r);
+    return wantPortrait ? (v >= 1.3 ? 0 : v >= 1.0 ? 1 : 2) : v >= 1.0 ? 0 : 1;
+  };
+  for (const q of attempts) {
+    const candidates = await fetchCommonsCandidates(q);
+    const usable = candidates
+      .filter(minRes)
+      .map((c) => {
+        const titleWords = commonsWords(c.title);
+        const banned = titleWords.some((w) => bannedActive.includes(w));
+        const score = sig.filter((w) =>
+          titleWords.some((tw) => tw === w || tw.startsWith(w))
+        ).length;
+        return { ...c, banned, score };
+      })
+      .filter((c) => !c.banned && c.score >= 1)
+      .sort(
+        (a, b) =>
+          b.score - a.score ||
+          fitBucket(a) - fitBucket(b) ||
+          b.width * b.height - a.width * a.height
+      );
+    for (const candidate of usable.slice(0, 3)) {
+      try {
+        const img = await fetchWithTimeout(candidate.url, 15_000, {
+          "User-Agent": "IdeaBox/1.0 (narrated-explainer image search)",
+        });
+        if (!img.ok) continue;
+        const contentType = img.headers.get("Content-Type") || "";
+        if (contentType !== "image/jpeg" && contentType !== "image/png") continue;
+        return binaryResponse(await img.arrayBuffer(), contentType);
+      } catch {
+        continue;
+      }
     }
   }
   return null;
@@ -943,27 +989,45 @@ async function handleSvg(env, body) {
     `Compose the picture from simple bold shapes: circles, ellipses, rounded rectangles, polygons and smooth closed paths with cubic curves. Use ONLY these palette colors: ${SVG_PALETTES[style]}. ` +
     `Flat colors only, no gradients with more than two stops, no filters, no text elements, no letters anywhere. Build a rich layered composition with at least 15 shapes: background, midground and foreground, with overlapping forms, shadows cast as flat translucent shapes, and small details (props, highlights, texture marks made of short strokes).`;
   const attempts = [
-    { system, user: `Illustrate this scene: ${prompt}` },
+    { model: env.SVG_MODEL || undefined, user: `Illustrate this scene: ${prompt}` },
     {
-      system,
+      model: undefined,
       user: `Illustrate this scene with very simple shapes and the palette given: ${prompt}`,
     },
   ];
   let lastError = null;
   for (const attempt of attempts) {
     const { text, errorResponse } = await groqText(env, {
-      ...attempt,
-      model: env.SVG_MODEL || undefined,
+      system,
+      user: attempt.user,
+      model: attempt.model,
+      maxTokens: 4000,
+      temperature: 0.5,
+      reasoningEffort: "low",
     });
     if (errorResponse) {
       lastError = errorResponse;
       continue;
     }
-    const start = text.indexOf("<svg");
-    const end = text.lastIndexOf("</svg>");
-    if (start >= 0 && end > start) {
-      const svg = text.slice(start, end + 6);
-      if (svg.length > 200 && svg.length < 60000) {
+    // Reasoning models may wrap output in <think> blocks or burn the
+    // token budget thinking; strip that before extracting the document.
+    const clean = String(text || "")
+      .replace(/<think>[\s\S]*?<\/think>/gi, "")
+      .replace(/<thinking>[\s\S]*?<\/thinking>/gi, "");
+    const start = clean.indexOf("<svg");
+    if (start >= 0) {
+      let svg = clean.slice(start);
+      const end = svg.lastIndexOf("</svg>");
+      if (end >= 0) {
+        svg = svg.slice(0, end + 6);
+      } else {
+        // Truncated before the closing tag: keep complete elements and
+        // close the document so the rasterizer still gets an image.
+        const lastGt = svg.lastIndexOf(">");
+        if (lastGt > 0) svg = svg.slice(0, lastGt + 1) + "</svg>";
+      }
+      const shapes = (svg.match(/<(rect|circle|ellipse|path|polygon|polyline|line)\b/g) || []).length;
+      if (svg.length > 200 && svg.length < 60000 && shapes >= 3) {
         return binaryResponse(svg, "image/svg+xml");
       }
     }

@@ -1379,55 +1379,133 @@ export component NavigationRail inherits Rectangle {
     }
 }
 
-// MD3 Expressive-style loading: a morphing-feel four-point star that
-// rotates and pulses, with two smaller stars circling it. Driven by a
-// 50 ms timer so it animates without an event-loop dependency.
-export component LoadingStar inherits Rectangle {
+// Material 3 Expressive loading indicator
+// (m3.material.io/components/loading-indicator): a shape morphing
+// through seven forms — soft burst, cookie, pentagon, pill, sunny,
+// cookie, oval — advancing 650 ms per shape with a steady rotation
+// drift (the spec adds 50° constant + 90° sprung per shape; the sprung
+// part is approximated by linear drift here). Uncontained by default
+// (primary shape); `contained` puts the shape in a fully-rounded
+// primary container. Spec sizes: 48dp container, 38dp indicator.
+export component LoadingIndicator inherits Rectangle {
 
-    in property <length> star-size: 44px;
+    in property <bool> contained: false;
+    in property <length> indicator-size: 0px; // 0 = spec ratio (38/48 of root)
 
-    width: 72px;
-    height: 72px;
-    background: transparent;
+    width: 48px;
+    height: 48px;
+    background: root.contained ? Theme.primary-container : transparent;
+    border-radius: root.width / 2;
+    clip: root.contained;
 
-    property <int> phase: 0;
+    property <brush> tint: root.contained ? Theme.on-primary-container : Theme.primary;
+    property <length> ind: root.indicator-size > 0px
+        ? root.indicator-size
+        : Math.min(root.width, root.height) * 0.7917;
+    property <float> morph: 0.0; // 0..7 across the shape sequence
+    property <float> angle: -90.0;
+
+    function shape-opacity(i: float) -> float {
+        return Math.max(0.0, 1.0 - Math.min(Math.abs(root.morph - i), 7.0 - Math.abs(root.morph - i)));
+    }
 
     Timer {
         interval: 50ms;
         running: true;
         triggered => {
-            root.phase = Math.mod(root.phase + 1, 360);
+            root.morph = Math.mod(root.morph + 50.0 / 650.0, 7.0);
+            root.angle = root.angle + 140.0 * 50.0 / 650.0;
         }
     }
 
-    Image {
-        x: (parent.width - root.star-size - 14px * Math.sin(root.phase * 0.20944 * 1deg)) / 2;
-        y: (parent.height - root.star-size - 14px * Math.cos(root.phase * 0.29671 * 1deg)) / 2;
-        width: root.star-size + 14px * Math.sin(root.phase * 0.20944 * 1deg);
-        height: self.width;
-        source: Icons.spark;
-        colorize: Theme.primary;
-        transform-rotation: Math.mod(root.phase * 3, 360) * 1deg;
-    }
+    Rectangle {
+        x: (parent.width - root.ind) / 2;
+        y: (parent.height - root.ind) / 2;
+        width: root.ind;
+        height: root.ind;
+        background: transparent;
+        transform-rotation: root.angle * 1deg;
 
-    Image {
-        x: parent.width / 2 + 26px * Math.cos(root.phase * 0.17453 * 1deg) - 6px;
-        y: parent.height / 2 + 26px * Math.sin(root.phase * 0.17453 * 1deg) - 6px;
-        width: 12px;
-        height: 12px;
-        source: Icons.spark;
-        colorize: Theme.on-surface-variant;
-        transform-rotation: Math.mod(root.phase * -5, 360) * 1deg;
-    }
+        // 1. Soft burst (four-pointed star).
+        Image {
+            x: 0px;
+            y: 0px;
+            width: root.ind;
+            height: root.ind;
+            source: Icons.spark;
+            colorize: root.tint;
+            opacity: root.shape-opacity(0.0);
+        }
 
-    Image {
-        x: parent.width / 2 + 26px * Math.cos((root.phase * 0.17453 + 3.14159) * 1deg) - 5px;
-        y: parent.height / 2 + 26px * Math.sin((root.phase * 0.17453 + 3.14159) * 1deg) - 5px;
-        width: 10px;
-        height: 10px;
-        source: Icons.spark;
-        colorize: Theme.primary;
-        transform-rotation: Math.mod(root.phase * 4 + 90, 360) * 1deg;
+        // 2. Cookie (rounded square, gentle lobes).
+        Rectangle {
+            x: 0px;
+            y: 0px;
+            width: root.ind;
+            height: root.ind;
+            border-radius: root.ind * 0.30;
+            background: root.tint;
+            opacity: root.shape-opacity(1.0);
+        }
+
+        // 3. Pentagon.
+        Path {
+            x: 0px;
+            y: 0px;
+            width: root.ind;
+            height: root.ind;
+            commands: "M50 2 L95.7 35.2 L78.2 88.8 L21.8 88.8 L4.3 35.2 Z";
+            viewbox-x: 0;
+            viewbox-y: 0;
+            viewbox-width: 100;
+            viewbox-height: 100;
+            fill: root.tint;
+            opacity: root.shape-opacity(2.0);
+        }
+
+        // 4. Pill (stadium).
+        Rectangle {
+            x: 0px;
+            y: (parent.height - self.height) / 2;
+            width: root.ind;
+            height: root.ind * 0.62;
+            border-radius: self.height / 2;
+            background: root.tint;
+            opacity: root.shape-opacity(3.0);
+        }
+
+        // 5. Sunny (near-circle).
+        Rectangle {
+            x: root.ind * 0.04;
+            y: root.ind * 0.04;
+            width: root.ind * 0.92;
+            height: root.ind * 0.92;
+            border-radius: self.width / 2;
+            background: root.tint;
+            opacity: root.shape-opacity(4.0);
+        }
+
+        // 6. Cookie (rounder square).
+        Rectangle {
+            x: 0px;
+            y: 0px;
+            width: root.ind;
+            height: root.ind;
+            border-radius: root.ind * 0.40;
+            background: root.tint;
+            opacity: root.shape-opacity(5.0);
+        }
+
+        // 7. Oval.
+        Rectangle {
+            x: 0px;
+            y: (parent.height - self.height) / 2;
+            width: root.ind;
+            height: root.ind * 0.78;
+            border-radius: self.height / 2;
+            background: root.tint;
+            opacity: root.shape-opacity(6.0);
+        }
     }
 }
 

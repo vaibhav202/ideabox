@@ -1319,7 +1319,7 @@ fn setup_window() -> AppWindow {
                 format!("Ready: {total} scenes, {total_shots} shots with voice on this device")
             } else if quota_out {
                 format!(
-                    "Daily free AI quota is used up (it resets at 00:00 UTC) — saved {audio_done}/{total} voices, {image_done}/{total_shots} shots"
+                    "Daily AI quota used up (resets 00:00 UTC) — {audio_done}/{total} voices, {image_done}/{total_shots} shots (SVG illustrations where AI was unavailable)"
                 )
             } else if audio_done == 0 && image_done == 0 {
                 "The server could not create voice or images right now".to_string()
@@ -1366,6 +1366,51 @@ fn setup_window() -> AppWindow {
             ui.set_video_status(
                 "Create the narrated explainer first — scenes come before compiling".into(),
             );
+            return;
+        }
+        // Compiling a half-generated storyboard can hang the composer,
+        // so refuse until every scene has at least one shot image.
+        let incomplete: Vec<String> = {
+            let mut missing = Vec::new();
+            if let Ok(entries) = std::fs::read_dir(&dir) {
+                let names: Vec<String> = entries
+                    .flatten()
+                    .map(|e| e.file_name().to_string_lossy().into_owned())
+                    .collect();
+                let mut scene_numbers: Vec<u32> = Vec::new();
+                for name in &names {
+                    if let Some(idx) = name
+                        .strip_prefix("scene-")
+                        .and_then(|r| r.strip_suffix(".mp3"))
+                    {
+                        if let Ok(n) = idx.parse::<u32>() {
+                            scene_numbers.push(n);
+                        }
+                    }
+                }
+                for n in scene_numbers {
+                    let has_shot = names.iter().any(|name| {
+                        name.starts_with(&format!("scene-{n}-shot-"))
+                            || name == &format!("scene-{n}.jpg")
+                            || name == &format!("scene-{n}.png")
+                    });
+                    if !has_shot {
+                        missing.push(n.to_string());
+                    }
+                }
+            }
+            missing
+        };
+        if !incomplete.is_empty() {
+            composing.store(false, std::sync::atomic::Ordering::SeqCst);
+            ui.set_video_ready(false);
+            let msg = format!(
+                "Some scenes still have no shots (scene {}) — finish generating the storyboard, then make the video",
+                incomplete.join(", ")
+            );
+            ui.set_video_status(msg.clone().into());
+            ui.set_snackbar_text(msg.into());
+            ui.set_snackbar_visible(true);
             return;
         }
         ui.set_video_busy(true);

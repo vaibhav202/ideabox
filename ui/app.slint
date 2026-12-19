@@ -32,7 +32,7 @@ import {
     NavigationBar,
     NavigationRail,
     Snackbar,
-    LoadingStar,
+    LoadingIndicator,
 } from "components.slint";
 
 // One generated tone package as shown in the results list.
@@ -651,10 +651,11 @@ component AnglesContent inherits VerticalLayout {
         height: 210px;
         background: transparent;
 
-        LoadingStar {
+        LoadingIndicator {
             x: (parent.width - 72px) / 2;
             y: 36px;
-            star-size: 44px;
+            width: 72px;
+            height: 72px;
         }
 
         Text {
@@ -843,10 +844,11 @@ component PlanContent inherits VerticalLayout {
         height: 210px;
         background: transparent;
 
-        LoadingStar {
+        LoadingIndicator {
             x: (parent.width - 72px) / 2;
             y: 36px;
-            star-size: 40px;
+            width: 72px;
+            height: 72px;
         }
 
         Text {
@@ -1164,8 +1166,7 @@ component PlanContent inherits VerticalLayout {
             if root.narration-busy: HorizontalLayout {
                 spacing: 12px;
 
-                LoadingStar {
-                    star-size: 24px;
+                LoadingIndicator {
                     width: 40px;
                     height: 40px;
                 }
@@ -1333,8 +1334,7 @@ component PlanContent inherits VerticalLayout {
             if root.video-busy: HorizontalLayout {
                 spacing: 12px;
 
-                LoadingStar {
-                    star-size: 24px;
+                LoadingIndicator {
                     width: 40px;
                     height: 40px;
                 }

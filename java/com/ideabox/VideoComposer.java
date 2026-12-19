@@ -500,6 +500,10 @@ public class VideoComposer {
                 progressLabel = "Painting scene " + (scenePos + 1) + " of " + scenes.size() + "…";
                 for (Shot shot : scene.shots) {
                     shot.source = loadUpscaled(shot.image);
+                    if (shot.source == null) {
+                        throw new Exception("unreadable shot image in scene "
+                                + scene.index + ": " + shot.image.getName());
+                    }
                 }
                 int shotCount = Math.max(1, scene.shots.size());
                 long shotUs = scene.durationUs / shotCount;
